@@ -5,7 +5,7 @@
     python -m scripts.compare_baseline --institution "NYU Stern" --repeat 5 --detail
   --limit 30     볼 과목 수 (교수 판정이 있는 과목부터)
   --repeat 5     과목마다 되풀이할 횟수 (과목이 적을 때 우연을 줄이고, 답이 바뀌는지 본다)
-  --detail       과목별 등급, 원문과 맞지 않은 인용, 교수와 다르게 추천한 이유까지 (강의계획서 문장이 나온다)
+  --detail       과목별 등급, 걸러진 인용과 까닭, 교수와 다르게 추천한 이유까지 (강의계획서 문장이 나온다)
   --workers 6    동시에 하는 분석 수 (요청 한도에 걸리면 줄인다)
   --dry-run      AI를 부르지 않고 대상 과목 수만 본다
 
@@ -31,7 +31,7 @@ SIDES = {"baseline": "그냥 LLM", "pipeline": "CreditBridge"}
 STATUSES = {"taught": "가르침", "partial": "일부만", "not_taught": "안 다룸", "unclear": "알 수 없음"}
 QUOTE_KINDS = (
     ("invented", "지어내거나 바꿔 쓴 것 (원문에 없는 낱말이 듦)"),
-    ("stitched", "이어 붙이거나 기호를 뺀 것 (낱말은 모두 원문에 있음)"),
+    ("stitched", "적힌 모양만 다른 것 (낱말은 모두 원문에 있음)"),
     ("non_teaching", "가르친 근거가 아닌 것 (선수과목·교재 칸 등)"),
 )
 MAX_QUOTES = 40
@@ -128,7 +128,7 @@ def render(result: Comparison) -> str:
         "",
         "- CreditBridge가 화면에 내보내는 인용의 0%는 원문과 안 맞거나 가르친 근거가 아닌 인용을 버리는 "
         "구조의 결과예요. 모델 자체가 덜 지어냈는지는 '검증 전' 줄로 보세요.",
-        "- '이어 붙이거나 기호를 뺀 것'은 글자가 그대로 이어지지 않을 뿐 환각이라고 부르기 어려워요.",
+        "- '적힌 모양만 다른 것'은 띄어쓰기·줄 바꿈·기호가 다르거나 이어 붙인 인용이라 환각이라고 부르기 어려워요.",
     ]
     labeled, approved = result.labeled_courses, result.approved_as_is
     if labeled:
@@ -161,6 +161,16 @@ def _concept(c: ConceptResult) -> str:
     return f"  - {c.concept}: {c.coverage:.0%} ({', '.join(notes)})"
 
 
+def _why(text: str, kind: str, quote: str) -> str:
+    if kind == "invented":
+        return f"원문에 없는 낱말: {', '.join(comparison.missing_words(text, quote)[:8])}"
+    if kind == "non_teaching":
+        return "원문에 있지만 선수과목·교재 칸이거나 다루지 않는다는 문장이라 근거로 치지 않음"
+    if comparison.differs_only_in_spacing(text, quote):
+        return "띄어쓰기·줄 바꿈·기호만 다름"
+    return "떨어진 곳의 낱말을 이어 붙임"
+
+
 def render_detail(details: list[Detail]) -> str:
     lines = [
         "",
@@ -184,15 +194,13 @@ def render_detail(details: list[Detail]) -> str:
                 f"(직접 인정은 {scoring.DIRECT_MIN:.0%} 이상이고 수준이 낮지 않아야 함)",
                 *map(_concept, best.concepts),
             ]
-    quotes = [(d, side, quote, n) for d in details for (side, quote), n in d.mismatched.most_common()]
-    lines += ["", f"원문과 맞지 않은 인용 {len(quotes)}종류 (검증 전 AI 출력)"]
-    for d, side, quote, n in quotes[:MAX_QUOTES]:
-        words = comparison.missing_words(d.case.text, quote)
-        why = f"원문에 없는 낱말: {', '.join(words[:8])}" if words else "낱말은 모두 원문에 있음"
+    quotes = [(d, side, kind, quote, n) for d in details for (side, kind, quote), n in d.flagged.most_common()]
+    lines += ["", f"원문과 맞지 않거나 근거로 치지 않은 인용 {len(quotes)}종류 (검증 전 AI 출력)"]
+    for d, side, kind, quote, n in quotes[:MAX_QUOTES]:
         text = " ".join(quote.split())
         lines += [
             f"- #{d.case.evaluation_id} {SIDES[side]} {n}번: “{text[:200]}{'…' if len(text) > 200 else ''}”",
-            f"  → {why}",
+            f"  → {_why(d.case.text, kind, quote)}",
         ]
     if len(quotes) > MAX_QUOTES:
         lines.append(f"- … 나머지 {len(quotes) - MAX_QUOTES}종류는 줄임")
@@ -204,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--institution", required=True, help="대상 대학 이름")
     parser.add_argument("--limit", type=int, default=30, help="볼 과목 수 (기본 30)")
     parser.add_argument("--repeat", type=int, default=1, help="과목마다 되풀이할 횟수 (기본 1)")
-    parser.add_argument("--detail", action="store_true", help="과목별 결과와 원문과 맞지 않은 인용까지 출력")
+    parser.add_argument("--detail", action="store_true", help="과목별 결과와 걸러진 인용까지 출력")
     parser.add_argument("--workers", type=int, default=6, help="동시에 하는 분석 수 (기본 6)")
     parser.add_argument("--dry-run", action="store_true", help="AI를 부르지 않고 대상 과목 수만 본다")
     args = parser.parse_args(argv)

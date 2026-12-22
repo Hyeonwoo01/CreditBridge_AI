@@ -51,11 +51,21 @@ def _fold(text: str) -> str:
     return unicodedata.normalize("NFKC", text).casefold()
 
 
+def _squash(text: str) -> str:
+    """띄어쓰기·줄 바꿈·문장부호를 모두 뺀 글자."""
+    return "".join(_WORD.findall(_fold(text)))
+
+
 def missing_words(text: str, quote: str) -> list[str]:
     """인용에는 있지만 원문 어디에도 없는 낱말. 비어 있으면 원문의 낱말을 이어 붙이거나 기호를 뺀 인용이다.
     띄어쓰기·줄 끝 하이픈·합자(ﬁ) 차이는 같은 낱말로 보고, 애매하면 '원문에 있음'으로 본다 (환각을 부풀리지 않게)."""
-    source = "".join(_WORD.findall(_fold(text)))
+    source = _squash(text)
     return [w for w in dict.fromkeys(_WORD.findall(_fold(quote))) if w not in source]
+
+
+def differs_only_in_spacing(text: str, quote: str) -> bool:
+    """원문에 이어서 적혀 있고 띄어쓰기·줄 바꿈·기호만 다른 인용인가 (아니면 떨어진 곳을 이어 붙인 것)."""
+    return _squash(quote) in _squash(text)
 
 
 @dataclass(frozen=True)
@@ -82,24 +92,22 @@ class QuoteTally:
     non_teaching: int = 0  # 원문 그대로지만 선수과목·교재 칸이나 부정 문장
     runs_with_invented: int = 0
 
-    def add(self, text: str, quotes: list[str], excluded: list[evidence.Span]) -> list[str]:
-        """인용을 세고, 원문과 맞지 않는 것을 돌려준다."""
-        mismatched = []
-        invented = 0
-        for quote in quotes:
-            if not quote.strip():
-                continue
+    def add(self, text: str, quotes: list[str], excluded: list[evidence.Span]) -> list[tuple[str, str]]:
+        """인용을 세고, 그대로 쓸 수 없는 것을 (종류, 인용)으로 돌려준다. 종류는 이 클래스의 칸 이름."""
+        flagged: list[tuple[str, str]] = []
+        for quote in filter(str.strip, quotes):
             self.total += 1
             span = evidence.locate(text, quote)
             if span is None:
-                mismatched.append(quote.strip())
-                invented += bool(missing_words(text, quote))
+                flagged.append(("invented" if missing_words(text, quote) else "stitched", quote.strip()))
             elif not evidence.teaching_evidence(text, [span], excluded, context="baseline_comparison"):
-                self.non_teaching += 1
-        self.invented += invented
-        self.stitched += len(mismatched) - invented
-        self.runs_with_invented += invented > 0
-        return mismatched
+                flagged.append(("non_teaching", quote.strip()))
+        kinds = Counter(kind for kind, _ in flagged)
+        self.invented += kinds["invented"]
+        self.stitched += kinds["stitched"]
+        self.non_teaching += kinds["non_teaching"]
+        self.runs_with_invented += kinds["invented"] > 0
+        return flagged
 
 
 @dataclass
@@ -143,7 +151,9 @@ class Detail:
     case: Case
     baseline: list[str] = field(default_factory=list)  # 분석마다 나온 등급
     pipeline: list[str] = field(default_factory=list)
-    mismatched: Counter[tuple[str, str]] = field(default_factory=Counter)  # (방식, 원문과 맞지 않는 인용) → 횟수
+    flagged: Counter[tuple[str, str, str]] = field(
+        default_factory=Counter
+    )  # (방식, 종류, 그대로 쓸 수 없는 인용) → 횟수
     disagreed: CandidateResult | None = None  # 교수와 다른 추천이 처음 나왔을 때의 1순위 후보
 
 
@@ -245,11 +255,14 @@ def _ask(llm: LLMClient, case: Case) -> _Answers | None:
 
 def _tally(out: Comparison, detail: Detail, answers: _Answers) -> None:
     case = detail.case
-    excluded = evidence.non_teaching_regions(case.text, case.extraction.prerequisites + case.extraction.textbooks)
+    fields = case.extraction
+    excluded = evidence.non_teaching_regions(
+        case.text, fields.prerequisites + fields.textbooks, fields.learning_outcomes
+    )
     codes = {r.code.strip().lower(): r.course_id for r in case.refs}
 
     plain, side = answers.baseline, out.baseline
-    detail.mismatched.update(("baseline", q) for q in side.raw.add(case.text, plain.quotes, excluded))
+    detail.flagged.update(("baseline", *f) for f in side.raw.add(case.text, plain.quotes, excluded))
     side.shown.add(case.text, plain.quotes, excluded)
     code = plain.course_code.strip().lower()
     side.unknown_courses += bool(code) and code not in codes
@@ -261,7 +274,7 @@ def _tally(out: Comparison, detail: Detail, answers: _Answers) -> None:
     side = out.pipeline
     judgments = answers.pipeline.candidates
     raw = [q for j in judgments for c in j.concepts for q in c.source_quotes]
-    detail.mismatched.update(("pipeline", q) for q in side.raw.add(case.text, raw, excluded))
+    detail.flagged.update(("pipeline", *f) for f in side.raw.add(case.text, raw, excluded))
     side.unknown_courses += any(j.course_code.strip().lower() not in codes for j in judgments)
     judged = analysis.judge(answers.pipeline, case.refs, case.text, case.syllabus_id, case.extraction)
     shown = [e.text for _, candidate in judged.scored for c in candidate.concepts for e in c.source_evidence]

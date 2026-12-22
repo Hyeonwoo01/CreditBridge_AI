@@ -11,6 +11,7 @@ LLM이 인용할 때 흔히 생기는 표기 차이만 허용한다: 공백·줄
 import logging
 import re
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
@@ -138,15 +139,35 @@ _NON_TEACHING_HEADING = re.compile(
     r")(?![a-z])",
     re.IGNORECASE | re.MULTILINE,
 )
-# 칸이 끝나는 곳: 빈 줄, 또는 수업 내용 칸의 제목이 나오는 줄
+# 칸이 끝나는 곳: 빈 줄, 수업 내용 칸의 제목이 나오는 줄, 또는 추출한 학습 목표 문장이 시작되는 곳
 _TEACHING_HEADING = re.compile(
     r"^[ \t>*#\-•·]*(?:week|wk\.?|session|lecture|module|unit|topic|schedule|course\s+(?:description|outline|"
     r"objectives?|content)|learning\s+(?:outcomes?|objectives?)|grading|assessment|evaluation|"
     r"\d+\s*주\s*차|제?\s*\d+\s*주|주차|강의\s*(?:개요|목표|계획|내용)|학습\s*목표|수업\s*(?:목표|계획|내용)|평가)",
     re.IGNORECASE | re.MULTILINE,
 )
+# 수업 내용 칸이 확실한 제목은 앞에 번호나 기호("2.", "■", "[")가 붙어도 알아본다. "학습 성과"·"교과목 목표"를 몰라
+# 그 아래 학습 목표 문장까지 선수과목 칸으로 보고 버린 적이 있다. "Students should understand"·"Students will need"는
+# 선수과목 설명일 수 있어 칸의 끝으로 보지 않는다
+_NUMBERING = r"(?:[ \t>*#\-•·■□▪◆◇●○▶※\[【<(]|\d{1,2}[.)]|(?:[IVX]{1,4}|[Ⅰ-Ⅻ])[.)]|[가-하][.)])*"
+_SECTION_HEADING = re.compile(
+    rf"^{_NUMBERING}(?:"
+    r"(?:(?:본|이)\s*)?(?:(?:교과목|교과|과목|강좌|강의|수업)의?\s*)?"
+    r"(?:학습|수업|강의|교과목|교과|과목|강좌|교육|성취|도달)\s*"
+    r"(?:개요|목표|목적|계획|내용|성과|결과|소개|설명|방법|방식|운영|진행|일정|주제)(?!론)|"
+    r"핵심\s*역량|주요\s*(?:내용|주제)|"
+    r"course\s+(?:goals?|aims?|overview|summary|topics?|schedule|calendar|description|outline|objectives?|content)|"
+    r"(?:student\s+)?learning\s+(?:outcomes?|objectives?|goals?|aims?)|"
+    r"(?:objectives?|goals?|outcomes?|overview|description)[ \t]*(?::|$)|topics?\s+covered|"
+    r"by\s+the\s+end\s+of\s+(?:the|this)\s+(?:course|class|semester|term)|"
+    r"upon\s+(?:successful\s+)?completion\s+of\s+(?:the|this)\s+(?:course|class)|"
+    r"students?\s+will\s+(?:be\s+able|learn|develop|gain|explore|study|understand|analy[sz]e|apply)\b)",
+    re.IGNORECASE | re.MULTILINE,
+)
 _BLANK_LINE = re.compile(r"\n[ \t]*\n")
 MAX_SECTION_CHARS = 600
+# 이보다 짧은 학습 목표("Linear algebra")는 선수과목 이름과 겹칠 수 있어 칸의 끝으로 보지 않는다 (공백 뺀 글자 수)
+MIN_OUTCOME_CHARS = 15
 # 구절 안에 있으면 '가르치지 않음'·'다른 과목에서'·'이미 알아야 함'을 뜻하는 표현. 동사까지 함께 봐서
 # "quiz in the following class", "will not only ... but also", "이미 배운 미분을 응용" 같은 수업 문장은 남긴다
 _NEGATION = re.compile(
@@ -161,10 +182,16 @@ _NEGATION = re.compile(
 )
 
 
-def non_teaching_regions(text: str, items: list[str]) -> list[Span]:
+def non_teaching_regions(text: str, items: list[str], outcomes: Iterable[str] = ()) -> list[Span]:
     """선수과목·교재·참고문헌 칸의 원문 위치. 제목 줄부터 빈 줄이나 수업 내용 칸 제목까지(최대 600자)이고,
-    구조화 추출이 선수과목·교재로 뽑은 항목(items)이 원문에 있으면 그 위치도 더한다."""
+    구조화 추출이 선수과목·교재로 뽑은 항목(items)이 원문에 있으면 그 위치도 더한다.
+    outcomes(추출한 학습 목표)가 다음 줄부터 나오면 거기서 칸이 끝난 것으로 본다. 모르는 제목이 와도 지켜진다."""
     regions: list[Span] = []
+    taught = [
+        span.start
+        for outcome in outcomes
+        if len("".join(outcome.split())) >= MIN_OUTCOME_CHARS and (span := locate(text, outcome)) is not None
+    ]
     for heading in _NON_TEACHING_HEADING.finditer(text):
         start = heading.start()
         end = min(len(text), start + MAX_SECTION_CHARS)
@@ -173,9 +200,11 @@ def non_teaching_regions(text: str, items: list[str]) -> list[Span]:
             end = blank.start()
         line_end = text.find("\n", heading.end(), end)
         if line_end >= 0:
-            nxt = _TEACHING_HEADING.search(text, line_end + 1, end)
-            if nxt:
-                end = nxt.start()
+            for pattern in (_TEACHING_HEADING, _SECTION_HEADING):
+                nxt = pattern.search(text, line_end + 1, end)
+                if nxt:
+                    end = nxt.start()
+            end = min([end, *(p for p in taught if p > line_end)])
         # 두 단 표를 글로 옮기면 "Prerequisites: MATH 101   Week 1: Limits"처럼 한 줄에 붙는다: 주차 표시에서 끊는다
         week = _WEEK_MARK.search(text, heading.end(), end)
         if week:

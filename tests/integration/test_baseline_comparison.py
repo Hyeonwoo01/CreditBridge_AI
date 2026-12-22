@@ -73,8 +73,10 @@ def test_mismatched_quotes_are_split_into_invented_and_stitched() -> None:
     ]
     invented = ["Students explore financial models", "Week 9: Supply chain risk", "미분방정식의 응용"]
     tally = comparison.QuoteTally()
-    mismatched = tally.add(text, ["Process analysis", "미분과 적분", *stitched, *invented], [])
-    assert mismatched == [*stitched, *invented]
+    flagged = tally.add(text, ["Process analysis", "미분과 적분", *stitched, *invented], [])
+    assert flagged == [("stitched", q) for q in stitched] + [("invented", q) for q in invented]
+    spacing_only = [comparison.differs_only_in_spacing(text, q) for q in stitched]
+    assert spacing_only == [True, False, True, True]  # 두 번째만 떨어진 줄을 이어 붙인 것
     assert (tally.total, tally.stitched, tally.invented, tally.non_teaching) == (9, 4, 3, 0)
     assert tally.runs_with_invented == 1
     assert comparison.missing_words(text, "Students explore financial models") == ["explore", "models"]
@@ -160,7 +162,7 @@ def test_repeats_count_runs_and_show_changed_grades(client: TestClient, seeded: 
     assert (out.baseline.labeled, out.baseline.agreed, out.baseline.over) == (3, 2, 1)
     assert out.details[0].baseline == ["direct", "none", "none"]
     assert out.changed("baseline") == (1, 1) and out.changed("pipeline") == (0, 1)
-    assert out.details[0].mismatched["baseline", FABRICATED_QUOTE] == 3
+    assert out.details[0].flagged["baseline", "invented", FABRICATED_QUOTE] == 3
     # 교수(불인정)와 다르게 추천한 까닭을 볼 수 있게 1순위 후보의 개념별 결과를 남긴다
     assert out.details[0].disagreed is not None and out.details[0].disagreed.course_code == "MATH 1151"
 

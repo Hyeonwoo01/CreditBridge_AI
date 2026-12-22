@@ -1,3 +1,5 @@
+import pytest
+
 from backend.ai.evidence import locate, non_teaching_regions, teaching_evidence, verify_quotes
 
 TEXT = (
@@ -213,3 +215,122 @@ def test_prerequisite_region_stops_at_inline_week_marker() -> None:
     spans = verify_quotes(text, ["MATH 101", "Week 1: Limits and continuity"], context="t")
     kept = teaching_evidence(text, spans, non_teaching_regions(text, []), context="t")
     assert [text[s.start : s.end] for s in kept] == ["Week 1: Limits and continuity"]
+
+
+# 비교 실험(scripts/compare_baseline.py)에서 걸러진 인용을 보다가 찾은 오판: 선수과목 칸 뒤의 학습 목표 문장까지 버렸다
+QUEUE = "대기행렬 공식으로 평균 대기 시간과 이용률을 계산해 서버 수를 정한다."
+STOCK = "경제적 주문량(EOQ), 안전재고, 연속 검토와 주기 검토 재고 정책을 비교해 재고 의사결정을 내린다."
+
+
+def _is_evidence(text: str, quote: str, items: list[str] | None = None, outcomes: list[str] | None = None) -> bool:
+    spans = verify_quotes(text, [quote], context="t")
+    assert spans, f"원문에 없는 인용으로 시험했어요: {quote}"
+    return bool(teaching_evidence(text, spans, non_teaching_regions(text, items or [], outcomes or []), context="t"))
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "학습 목표",
+        "학습 성과",
+        "교과목 목표",
+        "교과목 학습성과",
+        "과목 개요",
+        "교육 목표",
+        "2. 학습 목표",
+        "Ⅲ. 수업 내용",
+        "■ 학습 성과",
+        "[과목 개요]",
+        "Course Goals",
+        "2) Learning Outcomes",
+        "Objectives:",
+        "By the end of this course, you can:",
+        "Students will be able to:",
+    ],
+)
+def test_outcomes_after_a_prerequisite_section_are_teaching_evidence(heading: str) -> None:
+    text = f"생산운영관리\n선수과목: 경영통계\n{heading}\n1. {QUEUE}\n2. {STOCK}\n"
+    assert _is_evidence(text, QUEUE, ["경영통계"]) and _is_evidence(text, STOCK, ["경영통계"])
+    assert not _is_evidence(text, "선수과목: 경영통계", ["경영통계"])
+
+
+def test_extracted_outcomes_end_the_section_even_under_an_unknown_heading() -> None:
+    text = f"교재: 생산운영관리론 3판\n이 수업을 마치면\n1. {QUEUE}\n2. {STOCK}\n3. 수익 관리 사례를 토론한다.\n"
+    assert not _is_evidence(text, STOCK)  # 모르는 제목이라 추출한 학습 목표가 없으면 여전히 구분하지 못한다
+    assert _is_evidence(text, STOCK, outcomes=[QUEUE])
+    assert _is_evidence(text, "수익 관리 사례를 토론한다", outcomes=[QUEUE])
+    assert not _is_evidence(text, "생산운영관리론 3판", outcomes=[QUEUE])
+
+
+def test_prerequisites_and_textbooks_stay_excluded() -> None:
+    korean = (
+        "선수과목\n경영통계\n선형대수학\n학습 성과\n1. 최적화 문제를 푼다.\n"
+        "주교재 Operations management : sustainability and supply chain management\n"
+    )
+    assert not _is_evidence(korean, "선형대수학")
+    assert not _is_evidence(korean, "Operations management : sustainability and supply chain management")
+    assert _is_evidence(korean, "최적화 문제를 푼다")
+    english = (
+        "Prerequisites:\nStudents should understand basic probability.\nStudents will need linear algebra.\n"
+        "Course Goals\n- Optimize inventory levels\n"
+    )
+    assert not _is_evidence(english, "basic probability") and not _is_evidence(english, "linear algebra")
+    assert _is_evidence(english, "Optimize inventory levels")
+    # 짧은 학습 목표는 선수과목 이름과 겹칠 수 있어 칸의 끝으로 보지 않는다
+    assert not _is_evidence("선수과목: 통계\n선형대수\n학습 목표\n선형대수 응용\n", "선형대수", outcomes=["선형대수"])
+
+
+def test_judge_keeps_outcomes_that_follow_a_textbook_section() -> None:
+    """분석(analysis.judge)이 추출한 학습 목표를 필터에 넘긴다: 근거가 살아 개념 점수가 40%로 깎이지 않는다."""
+    from backend.ai.matching import Reference
+    from backend.schemas.evaluation import CandidateJudgment, ConceptJudgment, EvaluationOutput
+    from backend.schemas.extraction import SyllabusExtraction
+    from backend.services.analysis import judge
+
+    text = f"교재: 생산운영관리론 3판\n이 수업을 마치면\n1. {QUEUE}\n2. {STOCK}\n"
+    extraction = SyllabusExtraction.model_validate(
+        {
+            "course_title": "생산운영관리",
+            "course_code": "",
+            "credits": 3,
+            "contact_hours": None,
+            "learning_outcomes": [QUEUE, STOCK],
+            "weekly_topics": [],
+            "textbooks": ["생산운영관리론 3판"],
+            "prerequisites": [],
+            "assessment": [],
+            "disciplines": ["Operations"],
+            "language": "ko",
+        }
+    )
+    concept = ConceptJudgment(
+        concept="Inventory management",
+        status="taught",
+        coverage=95,
+        source_quotes=[STOCK],
+        target_quotes=[],
+        reason="",
+        reason_en="",
+    )
+    output = EvaluationOutput(
+        candidates=[
+            CandidateJudgment(
+                course_code="OPMG-UB 1",
+                level="same",
+                level_note="",
+                level_note_en="",
+                concepts=[concept],
+                summary="",
+                summary_en="",
+            )
+        ],
+        no_match_reason="",
+        no_match_reason_en="",
+        elective_eligible=True,
+        missing_materials=[],
+        missing_materials_en=[],
+    )
+    ref = Reference(1, "OPMG-UB 1", "Operations", 3, "intro", 2, "", ["Inventory management"])
+    judged = judge(output, [ref], text, 7, extraction)
+    result = judged.scored[0][1].concepts[0]
+    assert result.verified and result.coverage == 0.95 and judged.counts.non_teaching == 0

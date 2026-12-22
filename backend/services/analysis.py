@@ -354,7 +354,9 @@ def judge(
     """AI 출력 → 후보 점수와 추천. 분석(evaluate_syllabus)과 비교 실험(baseline_comparison)이 같은 규칙을 쓴다."""
     sparse = scoring.is_sparse(len(extraction.weekly_topics), len(extraction.learning_outcomes))
     refs_by_code = {r.code.lower(): r for r in refs}
-    non_teaching = evidence.non_teaching_regions(student_text, extraction.prerequisites + extraction.textbooks)
+    non_teaching = evidence.non_teaching_regions(
+        student_text, extraction.prerequisites + extraction.textbooks, extraction.learning_outcomes
+    )
     counts = evidence.QuoteCounts()
     spans: list[matching.VerifiedSpan] = []
     scored: list[tuple[scoring.Score, CandidateResult]] = []
