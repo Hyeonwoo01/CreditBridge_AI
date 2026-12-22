@@ -6,8 +6,10 @@ from typing import cast
 
 from pydantic import BaseModel
 
+from backend.ai.candidates import matches
 from backend.ai.llm_client import Effort, LLMClient, LLMResult, record_usage
 from backend.errors import LLMError
+from backend.schemas.departments import DepartmentChoice
 from backend.schemas.evaluation import CandidateJudgment, ConceptJudgment, EvaluationOutput, ReviewItemFinding
 from backend.schemas.extraction import SyllabusExtraction, WeeklyTopic
 from backend.schemas.transcript import TranscriptExtraction, TranscriptLine
@@ -79,8 +81,9 @@ def _section(lines: list[str], header: str) -> list[str]:
 class DemoLLM(LLMClient):
     """Claude를 부르지 않고 프롬프트 종류에 맞는 그럴듯한 구조화 출력을 만든다 (공개 데모·테스트용).
 
-    추출은 강의계획서 글의 "Week N:" 줄·과목 코드·학점을 읽고, 개념 비교는 기준 개념과 학생 강의계획서 줄의
-    낱말이 얼마나 겹치는지로 다룸/부분/없음을 정한다. 실제 판단이 아니므로 데모 화면에서만 쓴다.
+    추출은 강의계획서 글의 "Week N:" 줄·과목 코드·학점을 읽고, 후보 학과는 분야 이름과 낱말이 맞는 학과를 고른다.
+    개념 비교는 기준 개념과 학생 강의계획서 줄의 낱말이 얼마나 겹치는지로 다룸/부분/없음을 정한다.
+    실제 판단이 아니므로 데모 화면에서만 쓴다.
     첫 개념에는 원문에 없는 구절을 하나 섞어, 근거 검증(backend/ai/evidence.py)이 걸러내는 모습을 보여 준다."""
 
     MODEL = "demo-ai"
@@ -108,6 +111,8 @@ class DemoLLM(LLMClient):
         out: BaseModel
         if output_model is SyllabusExtraction:
             out = self._extract(_block(prompt, "syllabus"))
+        elif output_model is DepartmentChoice:
+            out = self._departments(_block(prompt, "departments"), _block(prompt, "prior_course"))
         elif output_model is EvaluationOutput:
             out = self._evaluate(prompt)
         elif output_model is TranscriptExtraction:
@@ -156,6 +161,12 @@ class DemoLLM(LLMClient):
             "HIS": ["History"],
             "BUS": ["Business"],
         }.get(prefix, [])
+
+    @staticmethod
+    def _departments(names: str, course: str) -> DepartmentChoice:
+        field = next((ln.removeprefix("Field:") for ln in course.splitlines() if ln.startswith("Field:")), "")
+        disciplines = [d for d in field.split(",") if d.strip()]
+        return DepartmentChoice(departments=[n for d in disciplines for n in names.splitlines() if matches(d, n)])
 
     def _evaluate(self, prompt: str) -> EvaluationOutput:
         student = _block(prompt, "student_syllabus")

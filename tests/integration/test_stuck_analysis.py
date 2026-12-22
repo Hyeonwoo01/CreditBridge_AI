@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from backend.models import CourseEvaluation, Syllabus
 from backend.repositories import evaluations as evaluation_repo
+from backend.schemas.departments import DepartmentChoice
 from backend.services import analysis
 from backend.workers import tasks
 from tests.conftest import login
@@ -67,6 +68,29 @@ def test_evaluation_timeout_fails_and_reupload_reevaluates(
     again = latest(seeded, "calculus.txt", rid)
     assert again.id != timed_out.id and again.status == "done"
     assert len(fake_llm.prompts("SyllabusExtraction")) == calls  # 비교만 다시 했다
+
+
+def test_department_choice_timeout_fails_and_reupload_reevaluates(
+    client: TestClient, seeded: Session, fake_llm: FakeLLM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """후보 학과를 고르는 동안에도 '분석 중'이라 화면이 계속 새로 고치고, 멈추면 실패로 남아 다시 올릴 수 있다."""
+    token = login(client, "jiwon@student.example")
+    rid = new_request(client, seeded, token)
+    seen: list[str] = []
+
+    def slow_choice(names: str, course: str) -> DepartmentChoice:
+        seen.append(latest(seeded, "calculus.txt", rid).status)
+        raise SoftTimeLimitExceeded()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fake_llm, "_departments", slow_choice)
+        upload(client, rid, token, "calculus.txt")
+    assert set(seen) == {"running"}  # 시간 초과는 자동으로 몇 번 다시 시도한다
+    timed_out = latest(seeded, "calculus.txt", rid)
+    assert timed_out.status == "failed" and timed_out.error_message == analysis.TIMED_OUT
+
+    assert "다시 분석해요" in upload(client, rid, token, "calculus.txt")
+    assert latest(seeded, "calculus.txt", rid).status == "done"
 
 
 def test_redelivered_task_closes_interrupted_evaluation(client: TestClient, seeded: Session) -> None:

@@ -11,7 +11,16 @@ import unicodedata
 from dataclasses import dataclass
 
 # 프롬프트가 문서를 감싸는 태그 (backend/ai/prompts/*.md). 문서 안에 나오면 빠져나가려는 시도로 본다
-WRAPPER_TAGS = ("syllabus", "student_syllabus", "reference_syllabus", "catalog_candidates", "candidate", "transcript")
+WRAPPER_TAGS = (
+    "syllabus",
+    "student_syllabus",
+    "reference_syllabus",
+    "catalog_candidates",
+    "candidate",
+    "transcript",
+    "departments",
+    "prior_course",
+)
 # 폭 없는 공백·방향 바꾸기 문자 등 화면에 안 보이는 문자
 _INVISIBLE = re.compile("[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
 

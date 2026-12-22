@@ -429,7 +429,7 @@ erDiagram
 | raw_text | TEXT | NN | 추출 글자 (보완 자료는 `[보완 자료: 이름]` 표시 뒤에 덧붙임) |
 | page_offsets | JSONB | null | 원본 PDF 쪽별 글자 위치 (FR-25) |
 | course_code · course_title · credits | VARCHAR(50) · VARCHAR(255) · DECIMAL(4,1) | NN·NN·null | 추출한 과목 정보 (검색용으로 JSON 밖에 둠) |
-| extracted_json | JSONB | null | 6개 필드 구조화 결과 (FR-03·04) |
+| extracted_json | JSONB | null | 6개 필드 구조화 결과 (FR-03·04)와 AI가 고른 후보 학과 `target_departments`(key 질문의 해시·names 학과 이름, FR-05) |
 | extraction_model | VARCHAR(100) | null | 추출에 쓴 모델 |
 | quality_score | DECIMAL(4,3) | null | 인식 품질 0~1 (FR-01) |
 | injection_flags | JSONB | null | 판정 유도 의심 문구 줄 (FR-14) |

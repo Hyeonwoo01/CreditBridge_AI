@@ -3,6 +3,9 @@ from sqlalchemy.orm import Session
 
 from backend.models import Course, Syllabus, SyllabusChunk
 
+# syllabi.extracted_json 안에 함께 두는 칸: AI가 고른 후보 학과 {"key": 질문의 해시, "names": [학과 이름]}
+DEPARTMENTS = "target_departments"
+
 
 def get(session: Session, syllabus_id: int) -> Syllabus | None:
     return session.get(Syllabus, syllabus_id)
@@ -77,6 +80,13 @@ def analyzed_with_hash(session: Session, content_hash: str, exclude_id: int) -> 
         .order_by(Syllabus.id)
         .limit(1)
     )
+    return session.scalars(stmt).first()
+
+
+def chosen_departments(session: Session, content_hash: str, key: str) -> list[str] | None:
+    """같은 원본에 같은 질문(key)으로 AI가 이미 고른 후보 학과. 물은 적이 없으면 None."""
+    choice = Syllabus.extracted_json[DEPARTMENTS]
+    stmt = select(choice["names"]).where(Syllabus.content_hash == content_hash, choice["key"].astext == key).limit(1)
     return session.scalars(stmt).first()
 
 

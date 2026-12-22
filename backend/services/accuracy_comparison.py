@@ -10,8 +10,8 @@
 공개 목록에는 인정한 결과만 있어서 '불인정'을 맞히는지는 잴 수 없다.
 
 조건
-- 후보 과목은 우리 학과 필터가 고른 것을 모두에게 똑같이 준다. 정답 과목이 후보에서 빠지면 우리 분석은 그대로
-  틀리게 두고, 다른 LLM에는 정답 학과의 과목을 더해서 준다 (우리 필터의 실수로 다른 쪽이 손해 보지 않게).
+- 후보 과목은 우리가 고른 것(ai/candidates.py)을 모두에게 똑같이 준다. 정답 과목이 후보에서 빠지면 우리 분석은 그대로
+  틀리게 두고, 다른 LLM에는 정답 학과의 과목을 더해서 준다 (우리 실수로 다른 쪽이 손해 보지 않게).
 - 후보는 과목 목록에 적힌 순서로 준다. 정답이 늘 앞에 오면 점수가 부풀려지므로 목록은 과목 코드 순이어야 한다.
 - 필수 개념은 원래 학과가 정한다. 여기서는 우리 분석과 같은 모델이 대상 대학 자료만 보고 뽑은 목록을 쓴다.
 - 모든 방식이 답한 과목만 비교한다.
@@ -92,7 +92,7 @@ class Item:
 
     case: Case
     extraction: SyllabusExtraction
-    ours: list[matching.Reference]  # 우리 학과 필터가 고른 후보
+    ours: list[matching.Reference]  # 우리가 고른 후보
     plain: list[matching.Reference]  # 다른 LLM에 주는 후보 (정답이 빠졌으면 정답 학과의 과목을 더한 것)
 
     @property
@@ -195,17 +195,32 @@ def prepare_course(llm: LLMClient, store: Store, institution: str, course: Cours
 
 
 def prepare_case(
-    llm: LLMClient, store: Store, case: Case, courses: Sequence[Course], refs: dict[str, matching.Reference]
+    llm: LLMClient,
+    store: Store,
+    institution: str,
+    case: Case,
+    courses: Sequence[Course],
+    refs: dict[str, matching.Reference],
+    departments: Sequence[str],
 ) -> Item | None:
-    """출신 과목 → 후보까지 고른 Item. 비교할 후보가 하나도 없는 elective 과목은 뺀다(None)."""
+    """출신 과목 → 후보까지 고른 Item. 비교할 후보가 하나도 없는 elective 과목은 뺀다(None).
+
+    departments는 대상 대학의 모든 학과 이름. 운영과 똑같이 AI가 여기서 후보 학과를 고른다."""
     extraction = _extract(llm, store, case.id, case.text)
+    prompt = candidates.department_prompt(institution, departments, extraction)
+    chosen = _saved(
+        store,
+        _key("departments", llm.model, case.id, prompt),
+        lambda: candidates.choose_departments(llm, prompt, departments),
+        lambda names: names,
+    )["output"]
     usable = [c for c in courses if c.code in refs]
-    ours = [refs[c.code] for c in candidates.select(usable, extraction.disciplines)]
+    ours = [refs[c.code] for c in candidates.select(usable, extraction.disciplines, chosen)]
     plain = ours
     picked = {r.code for r in ours}
     if case.kind == "direct" and not picked & set(case.accept):
-        departments = {c.department for c in usable if c.code in case.accept}
-        plain = [refs[c.code] for c in usable if c.code in picked or c.department in departments]
+        right = {c.department for c in usable if c.code in case.accept}
+        plain = [refs[c.code] for c in usable if c.code in picked or c.department in right]
     return Item(case, extraction, ours, plain) if plain else None
 
 

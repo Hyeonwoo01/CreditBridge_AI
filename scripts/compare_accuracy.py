@@ -15,6 +15,8 @@
 --data 폴더 (강의계획서는 저작물이라 저장소에 넣지 않는다)
   courses.json   대상 대학 과목 [{code, title, credits, department, level, description, syllabus}]
   cases.json     출신 대학 과목과 공개된 결정 [{id, title, kind, accept, credits, text}]
+  departments.json  대상 대학의 모든 학과 이름 [이름]. 없으면 courses.json에 나온 학과만 쓴다
+                    (모두 적을수록 후보 학과를 고르는 조건이 실제와 같아진다)
   answers/       AI의 답. 다시 돌리면 남아 있는 답은 새로 묻지 않는다
 
 무엇을 어떻게 재는지와 한계는 backend/services/accuracy_comparison.py 맨 위 설명에 있다.
@@ -152,7 +154,7 @@ def render(report: Report, models: list[Model]) -> str:
         lines.append(f"| {other.name} | {cells[0]} | {cells[1]} |")
     lines += [
         "",
-        f"{OURS}의 학과 필터가 정답 과목을 후보에 넣은 비율: {_rate(hits, direct)}. "
+        f"{OURS}가 고른 학과에 정답 과목이 있었던 비율: {_rate(hits, direct)}. "
         f"빠진 과목은 {OURS}만 틀린 것으로 셌고, 다른 모델에는 정답 학과의 과목을 줬어요.",
     ]
     return "\n".join(lines)
@@ -202,10 +204,13 @@ def main(argv: list[str] | None = None) -> int:
     courses = [Course(**row) for row in json.loads((args.data / "courses.json").read_text(encoding="utf-8"))]
     cases = [Case(**row) for row in json.loads((args.data / "cases.json").read_text(encoding="utf-8"))]
     cases = cases[: args.limit] if args.limit else cases
+    listed = args.data / "departments.json"
+    departments = json.loads(listed.read_text(encoding="utf-8")) if listed.exists() else []
+    departments = sorted({*departments, *(c.department for c in courses)})
     direct = sum(c.kind == "direct" for c in cases)
     print(
         f"출신 대학 과목 {len(cases)}개 (특정 과목 인정 {direct}, 교류 학점만 {len(cases) - direct}), "
-        f"대상 대학 과목 {len(courses)}개",
+        f"대상 대학 과목 {len(courses)}개, 학과 {len(departments)}개",
         file=sys.stderr,
     )
     if args.dry_run:
@@ -248,7 +253,11 @@ def main(argv: list[str] | None = None) -> int:
             lambda job: accuracy.prepare_course(ours, store, args.institution, job[1], job[0]),
         )
         refs = {r.code: r for r in prepared if r is not None}
-        asked = each("출신 대학 자료 정리", cases, lambda case: accuracy.prepare_case(ours, store, case, courses, refs))
+        asked = each(
+            "출신 대학 자료 정리",
+            cases,
+            lambda case: accuracy.prepare_case(ours, store, args.institution, case, courses, refs, departments),
+        )
         items: list[Item] = [i for i in asked if i is not None]
         if len(items) < len(cases):
             print(f"비교할 후보 과목이 없거나 정리에 실패해 뺀 과목 {len(cases) - len(items)}개", file=sys.stderr)

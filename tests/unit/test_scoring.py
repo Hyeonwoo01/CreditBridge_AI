@@ -1,6 +1,6 @@
 from backend.models.enums import Confidence, Recommendation
 from backend.schemas.results import ConceptResult
-from backend.services.scoring import apply_verification, is_sparse, score_candidate
+from backend.services.scoring import apply_verification, is_sparse, rank, score_candidate
 
 
 def concept(status: str, coverage: int, verified: bool = True) -> ConceptResult:
@@ -85,3 +85,13 @@ def test_concept_mentioned_in_one_week_is_partial_when_reference_spends_more() -
         c.source_weeks, c.target_weeks = source_weeks, target_weeks
         apply_depth(c)
         assert c.status == "taught" and c.coverage == 0.95 and not c.shallow
+
+
+def test_rank_puts_direct_first_then_more_overlap_without_the_level_penalty() -> None:
+    def score(coverage: int, level: str) -> tuple[bool, float]:
+        return rank(
+            score_candidate([concept("taught", coverage)] * 4, level, sparse_document=False, elective_eligible=True)
+        )
+
+    assert score(62, "lower") > score(58, "same")  # 더 많이 겹치면 수준이 낮아도 먼저 (예전에는 0.47 < 0.58)
+    assert score(76, "same") > score(90, "lower")  # 직접 인정을 추천할 수 있는 과목이 가장 먼저

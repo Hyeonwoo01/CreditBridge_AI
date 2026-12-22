@@ -1,18 +1,24 @@
 """학생 업로드 → AI 분석 파이프라인 (TS-01, TS-02, TC-02~09, TC-12, TC-13, NF-01, NF-07)."""
 
+import re
+
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from backend.errors import LLMError
 from backend.models import (
     Course,
     CourseEvaluation,
+    Department,
     EvidenceSpan,
     Syllabus,
     TranscriptEntry,
     TransferRequest,
     User,
 )
+from backend.schemas.departments import DepartmentChoice
 from scripts.make_demo_pdfs import text_to_pdf
 from tests.conftest import demo_pdf, demo_text, login, send_transcript
 from tests.fakes import FABRICATED_QUOTE, FakeLLM, FakeStorage
@@ -187,6 +193,68 @@ def test_course_outside_catalog_departments_gets_no_candidates(
     ev = latest(seeded, "bus105.pdf")
     assert ev.candidate_course_id is None and (ev.coverage_json or {})["candidates"] == []
     assert "<candidate>" not in fake_llm.prompts("EvaluationOutput")[-1]
+
+
+def test_ai_finds_the_department_under_a_different_name(
+    client: TestClient, seeded: Session, fake_llm: FakeLLM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """분야 이름(Business)과 맞는 학과가 없어도, AI가 학과 목록에서 고른 학과의 과목이 후보가 된다."""
+    target_id = seeded.scalars(select(Course).where(Course.code == "MATH 1151")).one().institution_id
+    alchemy = Department(institution_id=target_id, name="Alchemy")
+    seeded.add(alchemy)
+    seeded.flush()
+    seeded.add(Course(institution_id=target_id, department_id=alchemy.id, code="ALCH 1", title="Gold", credits=3))
+    seeded.commit()
+    monkeypatch.setattr(
+        fake_llm, "_departments", lambda names, course: DepartmentChoice(departments=["Alchemy", "Mathematics"])
+    )
+    token = login(client, "jiwon@student.example")
+    text = re.sub(r"MATH \d+", "BUS 105", demo_text("calculus.txt"), count=1)
+    client.post(
+        f"/student/requests/{new_request(client, seeded, token)}/syllabi",
+        files=[("files", ("buscalc.pdf", text_to_pdf(text), "application/pdf"))],
+        data={"csrf_token": token},
+    )
+    ev = latest(seeded, "buscalc.pdf")
+    syllabus = seeded.get(Syllabus, ev.syllabus_id)
+    assert syllabus is not None and (syllabus.extracted_json or {})["disciplines"] == ["Business"]
+    assert (syllabus.extracted_json or {})["target_departments"]["names"] == ["Mathematics"]
+    assert (ev.coverage_json or {})["candidates"][0]["course_code"] == "MATH 1151"
+    listed = fake_llm.prompts("DepartmentChoice")[-1].split("<departments>\n")[-1].split("\n</departments>")[0]
+    assert "Mathematics" in listed.splitlines() and listed.splitlines() == sorted(set(listed.splitlines()))
+    assert "Alchemy" not in listed  # 기준 강의계획서가 없어 비교할 수 없는 학과는 목록에 넣지 않고, 답해도 버린다
+
+
+def test_departments_are_asked_once_per_document(client: TestClient, seeded: Session, fake_llm: FakeLLM) -> None:
+    """고른 학과가 저장되지 않은 예전 문서도, 다시 올리면 한 번만 묻고 그다음부터는 저장된 답을 쓴다 (TC-12)."""
+    token = login(client, "jiwon@student.example")
+    upload(client, new_request(client, seeded, token), token, "calculus.txt")
+    assert len(fake_llm.prompts("DepartmentChoice")) == 1
+    old = seeded.get(Syllabus, latest(seeded, "calculus.txt").syllabus_id)
+    assert old is not None
+    old.extracted_json = {k: v for k, v in (old.extracted_json or {}).items() if k != "target_departments"}
+    seeded.commit()
+    for _ in range(2):
+        upload(client, new_request(client, seeded, token), token, "calculus.txt")
+    assert len(fake_llm.prompts("DepartmentChoice")) == 2
+    assert len(fake_llm.prompts("SyllabusExtraction")) == len(fake_llm.prompts("EvaluationOutput")) == 1
+
+
+def test_department_choice_failure_falls_back_to_the_name_match(
+    client: TestClient, seeded: Session, fake_llm: FakeLLM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """학과 고르기가 실패해도 분석은 이어지고, 실패는 남기지 않아 다음 분석에서 다시 묻는다."""
+
+    def fail(names: str, course: str) -> DepartmentChoice:
+        raise LLMError("rate limited")
+
+    monkeypatch.setattr(fake_llm, "_departments", fail)
+    token = login(client, "jiwon@student.example")
+    upload(client, new_request(client, seeded, token), token, "calculus.txt")
+    ev = latest(seeded, "calculus.txt")
+    assert ev.status == "done" and (ev.coverage_json or {})["candidates"][0]["course_code"] == "MATH 1151"
+    syllabus = seeded.get(Syllabus, ev.syllabus_id)
+    assert syllabus is not None and "target_departments" not in (syllabus.extracted_json or {})
 
 
 def test_hidden_instruction_is_flagged_and_removed_from_prompt(

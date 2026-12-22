@@ -52,6 +52,6 @@ def test_document_cannot_close_the_prompt_wrapper() -> None:
 
 
 def test_every_prompt_marks_the_document_as_data() -> None:
-    for name in ("extraction", "evaluation", "transcript"):
+    for name in ("extraction", "departments", "evaluation", "transcript"):
         body = load_prompt(name).template.lower()
         assert "data" in body and ("ignore" in body or "never follow" in body or "not instructions" in body), name

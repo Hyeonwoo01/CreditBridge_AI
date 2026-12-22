@@ -35,7 +35,7 @@ docs/API_Spec.md(API 명세: 엔드포인트 목록·JSON API·화면별 조회 
 - 프롬프트는 backend/ai/prompts/*.md 파일로 관리 (첫 줄 `<!-- version: ... -->`, 바꾸면 버전을 올린다)
 - 환경변수는 backend/config.py의 Settings로만 읽기
 - 모델 ID는 Settings.claude_model·openai_model 사용, 하드코딩 금지
-- 후보 과목 선정은 backend/ai/candidates.py(학과 필터, 최대 30개), 개념 비교는 backend/ai/matching.py
+- 후보 과목 선정은 backend/ai/candidates.py(AI가 대상 대학 학과 목록에서 최대 3개 학과를 고르고 그 학과의 과목 최대 30개, 고르지 못하면 분야 이름으로 맞춤), 개념 비교는 backend/ai/matching.py
 - 추천 등급·신뢰도 규칙은 backend/services/scoring.py 한 곳. 규칙을 바꾸면 RULES_VERSION을 올린다 (같은 입력 결과 재사용 키에 포함)
 
 ## 반드시 지킬 것

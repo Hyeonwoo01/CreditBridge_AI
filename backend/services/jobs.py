@@ -241,6 +241,7 @@ class Health:
 # 용도(출력 모델 이름) → 화면 이름
 USAGE_PURPOSES = {
     "SyllabusExtraction": N_("강의계획서 정보 추출"),
+    "DepartmentChoice": N_("후보 학과 고르기"),
     "EvaluationOutput": N_("개념 비교"),
     "PageTranscription": N_("스캔 쪽 글자 옮기기"),
     "TranscriptExtraction": N_("성적표 읽기"),

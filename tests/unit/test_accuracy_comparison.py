@@ -29,6 +29,7 @@ COURSES = [
     course("C S 356", "Computer Science", "Week 1: Protocols\nWeek 2: Routing\nCall 555-0100 for help"),
     course("M 341", "Mathematics", "Week 1: Vector spaces\nWeek 2: Eigenvalues"),
 ]
+DEPARTMENTS = ["Computer Science", "Dance", "Mathematics"]  # Dance에는 과목이 없다
 NETWORK = Case("CSI4106", "Computer Networks", "direct", ["C S 356"], 3, NETWORK_TEXT)
 POETRY = Case("KOR1001", "Korean Poetry", "elective", ["ANS 329S"], 3, POETRY_TEXT)
 
@@ -55,6 +56,7 @@ class ScriptedLLM:
     def __init__(self, model: str = "test-model", *, plain: dict[str, Any] | None = None, fail: bool = False) -> None:
         self.model, self.plain, self.fail = model, plain or {}, fail
         self.disciplines = ["Computer Science"]
+        self.departments = ["Computer Science"]
         self.calls: list[tuple[str, str]] = []
 
     def parse(self, prompt: str, output_model: type[BaseModel], **_: Any) -> LLMResult[Any]:
@@ -67,6 +69,8 @@ class ScriptedLLM:
             lines = [x.split(": ")[-1] for x in prompt.splitlines() if x.startswith("Week ")]
             korean = NETWORK_TEXT.splitlines()[2::2] if "Internet protocols" in prompt else ["Korean poetry"] * 4
             value: Any = extraction(lines or korean, self.disciplines, ["Never written in the syllabus"])
+        elif name == "DepartmentChoice":
+            value = {"departments": self.departments}
         elif name == "ConceptList":
             value = {"concepts": ["Protocols", " Routing ", "Protocols", ""]}
         elif name == "ClosestCourseOutput":
@@ -115,7 +119,7 @@ class DictStore(dict[str, dict[str, Any]]):
 
 def compare(plain: ScriptedLLM, ours: ScriptedLLM, cases: list[Case], store: DictStore) -> Report:
     refs = {c.code: accuracy.prepare_course(ours, store, "UT", c, n) for n, c in enumerate(COURSES, 1)}  # type: ignore[arg-type]
-    items = [accuracy.prepare_case(ours, store, case, COURSES, refs) for case in cases]  # type: ignore[arg-type]
+    items = [accuracy.prepare_case(ours, store, "UT", case, COURSES, refs, DEPARTMENTS) for case in cases]  # type: ignore[arg-type]
     systems = [System("plain", plain), System("CreditBridge", ours, ours=True)]  # type: ignore[arg-type]
     return accuracy.run(systems, [i for i in items if i], store, "UT", workers=2)
 
@@ -148,20 +152,20 @@ def test_scores_the_course_and_the_grade_separately() -> None:
 
 
 def test_a_missed_department_hurts_only_our_side() -> None:
-    """우리 학과 필터가 정답 학과를 놓치면 우리만 틀린다. 다른 LLM은 정답 학과의 과목까지 받는다."""
+    """우리가 정답 학과를 고르지 못하면 우리만 틀린다. 다른 LLM은 정답 학과의 과목까지 받는다."""
     ours, store = ScriptedLLM(), DictStore()
-    ours.disciplines = ["Mathematics"]
+    ours.departments = ["Mathematics"]
     refs = {c.code: accuracy.prepare_course(ours, store, "UT", c, n) for n, c in enumerate(COURSES, 1)}  # type: ignore[arg-type]
-    item = accuracy.prepare_case(ours, store, NETWORK, COURSES, refs)  # type: ignore[arg-type]
+    item = accuracy.prepare_case(ours, store, "UT", NETWORK, COURSES, refs, DEPARTMENTS)  # type: ignore[arg-type]
     assert item is not None and not item.filter_hit
     assert [r.code for r in item.ours] == ["M 341"]
     assert [r.code for r in item.plain] == ["C S 354", "C S 356", "M 341"]  # 목록에 적힌 순서 그대로
     assert refs["C S 356"].concepts == ["Protocols", "Routing"]
     report = compare(ScriptedLLM(plain={"course_code": "C S 356"}), ours, [NETWORK], store)
     assert [s.found for s in report.scores] == [[True], [False]]
-    # 교류 학점 과목은 비교할 후보가 없으면 뺀다
-    ours.disciplines = ["Dance"]
-    assert accuracy.prepare_case(ours, DictStore(), POETRY, COURSES, refs) is None  # type: ignore[arg-type]
+    # 교류 학점 과목은 비교할 후보가 없으면 뺀다. 고른 학과에 과목이 없다고 분야 이름으로 되돌아가지 않는다
+    ours.departments = ["Dance"]
+    assert accuracy.prepare_case(ours, DictStore(), "UT", POETRY, COURSES, refs, DEPARTMENTS) is None  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -215,17 +219,20 @@ def test_script_reports_and_resumes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (tmp_path / "courses.json").write_text(json.dumps([vars(c) for c in COURSES]), encoding="utf-8")
+    (tmp_path / "departments.json").write_text(json.dumps(["Dance", "Computer Science"]), encoding="utf-8")
     (tmp_path / "cases.json").write_text(json.dumps([vars(c) for c in (NETWORK, POETRY)]), encoding="utf-8")
     models = {"plain-x": ScriptedLLM("plain-x"), "ours-x": ScriptedLLM("ours-x")}
     monkeypatch.setattr(compare_accuracy, "_client", lambda model: models[model.name])
     args = ["--data", str(tmp_path), "--institution", "UT", "--plain", "plain-x@1/5", "--ours", "ours-x@0.1/0.5"]
 
     assert compare_accuracy.main([*args, "--dry-run"]) == 0
-    assert not models["ours-x"].calls and "어림 비용" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert not models["ours-x"].calls and "어림 비용" in err and "학과 3개" in err  # 목록 2개 + 과목에만 있는 수학과
 
     assert compare_accuracy.main([*args, "--detail"]) == 0
     out = capsys.readouterr().out
     assert "특정 과목으로 인정된 1개, 교류 학점으로만 인정된 1개" in out
+    assert "고른 학과에 정답 과목이 있었던 비율: 100% (1/1" in out
     assert "| 정답 과목을 골랐다 | 0% (0/1, 0%~79%) | 100% (1/1, 21%~100%) |" in out
     assert "아무거나 고르면 정답 과목일 확률은 평균 50%" in out  # 컴퓨터과학 후보 2개 중 1개
     assert "CreditBridge만 맞음 1, 상대만 맞음 0" in out and "우연일 수 있음" in out

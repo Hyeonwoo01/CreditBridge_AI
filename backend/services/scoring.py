@@ -12,8 +12,9 @@ from backend.schemas.results import ConceptResult
 
 # 아래 규칙을 바꾸면 버전을 올린다. 같은 입력의 이전 결과를 재사용할 때 이 버전도 비교한다.
 # 근거로 인정하는 구절의 기준(ai/evidence.py)이 바뀌어도 올린다. v4: 선수과목·교재 칸·부정 문장 구절 제외,
-# v5: 다룬 주차 수 비교(apply_depth), v6: 선수과목·교재 칸 뒤의 학습 목표 문장을 버리던 오판 수정
-RULES_VERSION = "scoring-v6"
+# v5: 다룬 주차 수 비교(apply_depth), v6: 선수과목·교재 칸 뒤의 학습 목표 문장을 버리던 오판 수정,
+# v7: 후보 순위에서 수준 감점을 뺌(rank)
+RULES_VERSION = "scoring-v7"
 
 DIRECT_MIN = 0.75
 ELECTIVE_MIN = 0.40
@@ -85,6 +86,13 @@ def score_candidate(
     else:
         recommendation = Recommendation.NONE
     return Score(recommendation, confidence, coverage, adjusted, missing)
+
+
+def rank(score: Score) -> tuple[bool, float]:
+    """후보 순서를 정하는 값(클수록 먼저): 직접 인정을 추천할 수 있는 과목, 그다음 개념이 많이 겹치는 과목.
+
+    수준 감점은 등급에만 쓴다. 순위에도 쓰면 더 많이 겹치는 과목이 덜 겹치는 과목에 밀린다 (docs/accuracy.md)."""
+    return score.recommendation is Recommendation.DIRECT, score.coverage
 
 
 def is_sparse(weekly_topic_count: int, outcome_count: int) -> bool:

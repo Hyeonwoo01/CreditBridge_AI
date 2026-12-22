@@ -1,4 +1,4 @@
-"""AI 분석 파이프라인: 문서 추출 → 구조화 → 학과 필터로 후보 선정 → AI(Claude·GPT) 개념별 비교 → 근거 검증 → 추천.
+"""AI 분석 파이프라인: 문서 추출 → 구조화 → 후보 학과·과목 선정 → AI(Claude·GPT) 개념별 비교 → 근거 검증 → 추천.
 
 Celery 작업(backend/workers/tasks.py)이 호출한다. 웹 요청 안에서 직접 부르지 않는다.
 같은 원본(content_hash)은 이미 추출한 결과를, 같은 비교 입력은 이미 낸 판정을 재사용해 LLM을 다시 부르지 않는다.
@@ -22,8 +22,10 @@ from backend.documents.storage import ObjectStorage
 from backend.errors import LLMError, LLMNotConfiguredError
 from backend.i18n import N_
 from backend.models import (
+    Course,
     CourseEvaluation,
     EvidenceSpan,
+    Institution,
     StudentTranscript,
     Syllabus,
     SyllabusChunk,
@@ -297,11 +299,46 @@ def add_supplement(
 # ---------- 과목 비교 ----------
 
 
+def _comparable_courses(session: Session, institution_id: int) -> list[Course]:
+    """기준 강의계획서가 있어 개념을 비교할 수 있는 과목. 없는 과목이 후보 자리(최대 30개)를 차지하지 않게 먼저 뺀다."""
+    return [c for c in catalog_repo.courses_of(session, institution_id) if c.reference_syllabus_id is not None]
+
+
+def saved_departments(syllabus: Syllabus) -> list[str]:
+    """분석할 때 AI가 고른 후보 학과. 이전 분석이나 AI가 고르지 못한 분석은 빈 목록."""
+    return list(((syllabus.extracted_json or {}).get(syllabus_repo.DEPARTMENTS) or {}).get("names", []))
+
+
+def _choose_departments(
+    session: Session, student: Syllabus, target: Institution, extraction: SyllabusExtraction, llm: LLMClient
+) -> list[str]:
+    """후보를 찾을 학과를 AI가 대상 대학의 학과 목록(비교할 과목이 있는 학과)에서 고른다.
+
+    고른 결과는 추출 결과와 함께 남겨, 같은 문서와 같은 학과 목록이면 누가 올려도 다시 묻지 않는다.
+    AI가 실패하면 빈 목록을 돌려주고(분야 이름으로 맞춤) 남기지 않아 다음 분석에서 다시 묻는다."""
+    names = sorted({c.department_name for c in _comparable_courses(session, target.id)})
+    if not names:
+        return []
+    prompt = candidate_filter.department_prompt(target.name, names, extraction)
+    key = hashlib.sha256(f"{llm.model}\n{prompt}".encode()).hexdigest()
+    picked = syllabus_repo.chosen_departments(session, student.content_hash, key)
+    if picked is None:
+        try:
+            picked = candidate_filter.choose_departments(llm, prompt, names)
+        except LLMError as exc:
+            logger.warning("department choice failed", extra={"syllabus_id": student.id, "error": type(exc).__name__})
+            return []
+    choice = {"key": key, "names": picked}
+    student.extracted_json = {**(student.extracted_json or {}), syllabus_repo.DEPARTMENTS: choice}
+    return picked
+
+
 def references(
-    session: Session, target_institution_id: int, extraction: SyllabusExtraction
+    session: Session, target_institution_id: int, extraction: SyllabusExtraction, departments: list[str]
 ) -> list[matching.Reference]:
-    """학과 필터로 고른 후보 과목과 각 과목의 기준 강의계획서·필수 개념."""
-    courses = candidate_filter.select(catalog_repo.courses_of(session, target_institution_id), extraction.disciplines)
+    """후보 학과(없으면 분야 이름이 맞는 학과)의 과목과 각 과목의 기준 강의계획서·필수 개념."""
+    comparable = _comparable_courses(session, target_institution_id)
+    courses = candidate_filter.select(comparable, extraction.disciplines, departments)
     concepts = syllabus_repo.reference_concepts(session, [c.id for c in courses])
     refs = []
     for course in courses:
@@ -387,13 +424,13 @@ def judge(
             review_items=matching.review_item_results(judgment, ref, student_text),
         )
         scored.append((score, result))
-    scored.sort(key=lambda pair: pair[0].adjusted, reverse=True)
+    scored.sort(key=lambda pair: scoring.rank(pair[0]), reverse=True)
 
     if scored:
         best_score, best = scored[0]
         # 커버리지가 낮으면 특정 과목으로 억지 매핑하지 않는다 (선택 인정·불인정만 추천).
         # 정보 부족이면 판단 대상 후보로 남겨 무엇을 보완할지 보여준다.
-        keep = best_score.adjusted >= scoring.ELECTIVE_MIN or best_score.recommendation == Recommendation.INSUFFICIENT
+        keep = best_score.coverage >= scoring.ELECTIVE_MIN or best_score.recommendation == Recommendation.INSUFFICIENT
         return Judged(
             scored,
             spans,
@@ -417,28 +454,28 @@ def evaluate_syllabus(session: Session, syllabus_id: int, *, llm: LLMClient) -> 
     if request is None or extraction is None:
         return None
 
-    refs = references(session, request.target_institution_id, extraction)
-    prompt, prompt_version = matching.build_prompt(
-        request.target_institution.name, refs, student.credits, student.raw_text
-    )
-    input_hash = _input_hash(prompt_version, llm.model, prompt)
-
     # worker 재시작으로 끊겼다가 다시 넘어온 작업이면 이전의 '분석 중' 행을 닫는다 (화면이 분석 중으로 남지 않게)
     for stale in evaluation_repo.running_for_syllabus(session, student.id):
         stale.status = EvaluationStatus.FAILED
         stale.error_message = INTERRUPTED
     before = evaluation_repo.latest_for_syllabus(session, student.id)
+    # AI를 부르기 전에 '분석 중' 행을 먼저 저장한다. 그래야 학생 화면이 계속 새로 고치고, 도중에 멈춰도 실패로 표시된다
     evaluation = CourseEvaluation(
-        transfer_request_id=request.id,
-        syllabus_id=student.id,
-        status=EvaluationStatus.RUNNING,
-        input_hash=input_hash,
-        prompt_version=prompt_version,
+        transfer_request_id=request.id, syllabus_id=student.id, status=EvaluationStatus.RUNNING
     )
     evaluation_repo.add(session, evaluation)
     # 심사 중 보완 자료로 다시 분석하면 담당 교수 배정을 새 결과로 이어 준다 (FR-22)
     if before is not None and decision_repo.for_evaluation(session, before.id) is None:
         evaluation_repo.carry_assignment(session, before.id, evaluation.id)
+    session.commit()
+
+    departments = _choose_departments(session, student, request.target_institution, extraction, llm)
+    refs = references(session, request.target_institution_id, extraction, departments)
+    prompt, prompt_version = matching.build_prompt(
+        request.target_institution.name, refs, student.credits, student.raw_text
+    )
+    input_hash = _input_hash(prompt_version, llm.model, prompt)
+    evaluation.prompt_version, evaluation.input_hash = prompt_version, input_hash
     session.commit()
 
     previous = evaluation_repo.find_by_input_hash(session, input_hash)
