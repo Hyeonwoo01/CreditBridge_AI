@@ -1,0 +1,231 @@
+"""'그냥 LLM'과 우리 분석의 환각·오추천 비교 실험 (scripts/compare_baseline.py).
+
+같은 강의계획서·같은 모델·같은 후보 과목으로 두 방식을 새로 돌린다.
+- 그냥 LLM(ai/baseline.py): 프롬프트 하나. 답을 그대로 화면에 보여 준다고 본다.
+- 우리 분석(analysis.judge): 개념별 비교 → 인용 원문 검증 → 고정 추천 규칙. 운영과 같은 코드.
+
+재는 것
+- 인용 환각: 원문에 없는 인용(지어냈거나 바꿔 씀). 정답 라벨이 필요 없어 판정 전 과목도 쓴다. 두 방식의 학생 쪽
+  인용을 같은 검사(ai/evidence.py)로 센다. 우리 분석은 검증 전(AI가 낸 그대로)과 검증 뒤(화면에 나가는 것)를 나눠 센다.
+  검증 뒤가 0인 것은 걸러 내는 구조의 결과이고, 모델이 덜 지어냈는지는 검증 전 숫자로 본다.
+- 판단: 교수의 마지막 판정과 등급 비교. 교수가 우리 AI 추천을 보고 판정했으므로 우리 쪽에 유리하게 기울 수 있다.
+
+DB에는 아무것도 저장하지 않고, 결과에는 이름·과목·문서 내용 없이 숫자만 있다.
+"""
+
+import logging
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+
+from sqlalchemy.orm import Session
+
+from backend.ai import baseline, evidence, llm_client, matching
+from backend.ai.llm_client import LLMClient
+from backend.errors import LLMError, LLMNotConfiguredError
+from backend.models import Decision, Institution
+from backend.models.enums import Confidence, Recommendation
+from backend.repositories import catalog as catalog_repo
+from backend.repositories import decisions as decision_repo
+from backend.repositories import evaluations as evaluation_repo
+from backend.schemas.baseline import BaselineOutput
+from backend.schemas.evaluation import EvaluationOutput
+from backend.schemas.extraction import SyllabusExtraction
+from backend.services import analysis
+from backend.services.calibration import RANK
+
+logger = logging.getLogger(__name__)
+
+MIN_LABELED = 20  # 교수 판정이 이보다 적으면 판단 비교는 참고로만 본다
+
+
+@dataclass(frozen=True)
+class Case:
+    syllabus_id: int
+    text: str
+    extraction: SyllabusExtraction
+    refs: list[matching.Reference]
+    baseline_prompt: str
+    pipeline_prompt: str
+    label: str | None = None  # 교수의 마지막 판정 (direct·elective·none), 판정 전이면 None
+    label_course_id: int | None = None
+    approved_as_is: bool = False  # 교수가 AI 추천을 그대로 승인
+
+
+@dataclass
+class QuoteTally:
+    total: int = 0
+    fabricated: int = 0  # 원문에 없음
+    non_teaching: int = 0  # 원문에는 있지만 선수과목·교재 칸이나 부정 문장
+    cases_with_fabricated: int = 0
+
+    def add(self, text: str, quotes: list[str], excluded: list[evidence.Span]) -> None:
+        fabricated = 0
+        for quote in quotes:
+            if not quote.strip():
+                continue
+            self.total += 1
+            span = evidence.locate(text, quote)
+            if span is None:
+                fabricated += 1
+            elif not evidence.teaching_evidence(text, [span], excluded, context="baseline_comparison"):
+                self.non_teaching += 1
+        self.fabricated += fabricated
+        self.cases_with_fabricated += fabricated > 0
+
+
+@dataclass
+class Side:
+    """한 방식의 집계."""
+
+    raw: QuoteTally = field(default_factory=QuoteTally)  # AI가 낸 그대로
+    shown: QuoteTally = field(default_factory=QuoteTally)  # 화면에 나가는 것
+    unknown_courses: int = 0  # 후보 목록에 없는 과목 코드를 답한 수
+    labeled: int = 0
+    agreed: int = 0  # 등급이 교수 판정과 같음
+    held: int = 0  # 정보 부족으로 보류 (교수 판정이 있는 과목 중)
+    over: int = 0  # 교수보다 높은 등급을 추천 (오인정 위험)
+    strong: int = 0  # 신뢰도 '상'으로 인정 추천
+    strong_wrong: int = 0  # 그중 교수 판정과 다름
+    wrong_course: int = 0  # 둘 다 직접 인정인데 대상 과목이 다름
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+    def judge(self, case: Case, result: str, confidence: str, course_id: int | None) -> None:
+        if case.label is None:
+            return
+        self.labeled += 1
+        if result == Recommendation.INSUFFICIENT:
+            self.held += 1
+            return
+        agreed = result == case.label
+        self.agreed += agreed
+        self.over += RANK[Recommendation(result)] > RANK[Recommendation(case.label)]
+        if confidence == Confidence.HIGH and result != Recommendation.NONE:
+            self.strong += 1
+            self.strong_wrong += not agreed
+        if agreed and result == Recommendation.DIRECT:
+            self.wrong_course += course_id != case.label_course_id
+
+
+@dataclass
+class Comparison:
+    model: str
+    baseline: Side = field(default_factory=Side)
+    pipeline: Side = field(default_factory=Side)
+    cases: int = 0  # 두 방식 모두 끝난 과목
+    failed: int = 0  # 한쪽이라도 AI 호출이 실패해 둘 다 뺀 과목
+    approved_as_is: int = 0
+
+
+def load_cases(session: Session, institution: Institution, limit: int) -> list[Case]:
+    """교수 판정이 있는 과목부터, 그다음 최근 분석 순. 같은 문서는 한 번만 쓴다."""
+    last: dict[int, Decision] = {}
+    for decision, _, syllabus in decision_repo.all_for_institution(session, institution.id):
+        last[syllabus.id] = decision  # 판정 순이라 이의 신청 재판정이 이전 판정을 덮는다
+    rows = evaluation_repo.latest_done_for_institution(session, institution.id)
+    rows.sort(key=lambda row: row[1].id not in last)
+    cases: list[Case] = []
+    seen: set[str] = set()
+    for _, syllabus in rows:
+        extraction = SyllabusExtraction.from_stored(syllabus.extracted_json)
+        if extraction is None or syllabus.content_hash in seen:
+            continue
+        final = last.get(syllabus.id)
+        if final is not None and len((final.course_snapshot or {}).get("sources") or []) > 1:
+            final = None  # 여러 과목을 합쳐 인정한 판정은 이 과목 하나의 정답이 아니다
+        refs = analysis.references(session, institution.id, extraction)
+        seen.add(syllabus.content_hash)
+        cases.append(
+            Case(
+                syllabus_id=syllabus.id,
+                text=syllabus.raw_text,
+                extraction=extraction,
+                refs=refs,
+                baseline_prompt=baseline.build_prompt(institution.name, refs, syllabus.credits, syllabus.raw_text),
+                pipeline_prompt=matching.build_prompt(institution.name, refs, syllabus.credits, syllabus.raw_text)[0],
+                label=final.result if final else None,
+                label_course_id=final.target_course_id if final else None,
+                approved_as_is=final is not None and final.action == "approve",
+            )
+        )
+        if len(cases) >= limit:
+            break
+    return cases
+
+
+@dataclass
+class _Answers:
+    baseline: BaselineOutput
+    pipeline: EvaluationOutput
+    baseline_tokens: tuple[int, int]
+    pipeline_tokens: tuple[int, int]
+
+
+def _tokens() -> tuple[int, int]:
+    used = llm_client.take_usage()
+    return sum(u.input_tokens for u in used), sum(u.output_tokens for u in used)
+
+
+def _ask(llm: LLMClient, case: Case) -> _Answers | None:
+    """과목 하나에 두 방식을 묻는다 (작업 스레드에서 실행, DB를 쓰지 않는다). 한쪽이라도 실패하면 None."""
+    try:
+        llm_client.start_usage()
+        plain = baseline.ask(llm, case.baseline_prompt).output
+        plain_tokens = _tokens()
+        llm_client.start_usage()
+        ours = matching.compare(llm, case.pipeline_prompt).output
+        return _Answers(plain, ours, plain_tokens, _tokens())
+    except LLMNotConfiguredError:
+        raise
+    except LLMError as exc:
+        logger.warning("comparison case failed", extra={"syllabus_id": case.syllabus_id, "error": type(exc).__name__})
+        return None
+    finally:
+        llm_client.take_usage()
+
+
+def _tally(out: Comparison, case: Case, answers: _Answers) -> None:
+    excluded = evidence.non_teaching_regions(case.text, case.extraction.prerequisites + case.extraction.textbooks)
+    codes = {r.code.strip().lower(): r.course_id for r in case.refs}
+
+    plain, side = answers.baseline, out.baseline
+    side.raw.add(case.text, plain.quotes, excluded)
+    side.shown.add(case.text, plain.quotes, excluded)
+    code = plain.course_code.strip().lower()
+    side.unknown_courses += bool(code) and code not in codes
+    side.judge(case, plain.result, plain.confidence, codes.get(code))
+    side.input_tokens += answers.baseline_tokens[0]
+    side.output_tokens += answers.baseline_tokens[1]
+
+    side = out.pipeline
+    judgments = answers.pipeline.candidates
+    side.raw.add(case.text, [q for j in judgments for c in j.concepts for q in c.source_quotes], excluded)
+    side.unknown_courses += any(j.course_code.strip().lower() not in codes for j in judgments)
+    judged = analysis.judge(answers.pipeline, case.refs, case.text, case.syllabus_id, case.extraction)
+    shown = [e.text for _, candidate in judged.scored for c in candidate.concepts for e in c.source_evidence]
+    side.shown.add(case.text, shown, excluded)
+    side.judge(case, judged.recommendation, judged.confidence, judged.candidate_course_id)
+    side.input_tokens += answers.pipeline_tokens[0]
+    side.output_tokens += answers.pipeline_tokens[1]
+
+
+def run(
+    llm: LLMClient, cases: list[Case], workers: int = 6, progress: Callable[[int, int], None] | None = None
+) -> Comparison:
+    out = Comparison(model=llm.model)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for done, (case, answers) in enumerate(zip(cases, pool.map(lambda c: _ask(llm, c), cases), strict=True), 1):
+            if answers is None:
+                out.failed += 1
+            else:
+                out.cases += 1
+                out.approved_as_is += case.approved_as_is
+                _tally(out, case, answers)
+            if progress is not None:
+                progress(done, len(cases))
+    return out
+
+
+def target_institution(session: Session, name: str) -> Institution | None:
+    return catalog_repo.target_institution_by_name(session, name)

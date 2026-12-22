@@ -230,7 +230,7 @@ class Health:
     @property
     def cost(self) -> float | None:
         """설정한 단가(1백만 토큰당 USD)로 어림한 비용. 단가를 정하지 않았으면 None."""
-        return _cost(self.input_tokens, self.output_tokens)
+        return estimate_cost(self.input_tokens, self.output_tokens)
 
     @property
     def success_rate(self) -> float | None:
@@ -262,10 +262,10 @@ class UsageRow:
 
     @property
     def cost(self) -> float | None:
-        return _cost(self.input_tokens, self.output_tokens)
+        return estimate_cost(self.input_tokens, self.output_tokens)
 
 
-def _cost(tokens_in: int, tokens_out: int) -> float | None:
+def estimate_cost(tokens_in: int, tokens_out: int) -> float | None:
     settings = get_settings()
     price_in, price_out = settings.ai_price_input_per_mtok, settings.ai_price_output_per_mtok
     if price_in is None or price_out is None:

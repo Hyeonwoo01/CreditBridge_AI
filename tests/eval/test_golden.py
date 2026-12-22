@@ -1,6 +1,7 @@
-"""골든셋 AI 품질 평가 (테스트 명세서 6장). 실제 Claude API를 호출하므로 비용이 든다.
+"""골든셋 AI 품질 평가 (테스트 명세서 6장). 실제 AI API(Claude 또는 GPT)를 호출하므로 비용이 든다.
 
-실행: ANTHROPIC_API_KEY=... CLAUDE_MODEL=... uv run pytest tests/eval -m eval -s
+실행: ANTHROPIC_API_KEY=... EVAL_CLAUDE_MODEL=... uv run pytest tests/eval -m eval -s
+      LLM_PROVIDER=openai OPENAI_API_KEY=... OPENAI_MODEL=... uv run pytest tests/eval -m eval -s
 지표: 오인정률(정답이 직접 인정이 아닌데 직접 인정 추천) ≤ 3%, 근거 환각 0건, 판정 일치도 ≥ 85%, 반복 실행 동일성.
 """
 
@@ -15,11 +16,10 @@ from sqlalchemy.orm import Session
 from backend.models import Course, CourseEvaluation, EvidenceSpan, Institution, Syllabus, TransferRequest, User
 from tests.conftest import DEMO
 
+KEY = "OPENAI_API_KEY" if os.environ.get("LLM_PROVIDER") == "openai" else "ANTHROPIC_API_KEY"
 pytestmark = [
     pytest.mark.eval,
-    pytest.mark.skipif(
-        not os.environ.get("ANTHROPIC_API_KEY"), reason="ANTHROPIC_API_KEY가 없어 실제 API 평가를 건너뜀"
-    ),
+    pytest.mark.skipif(not os.environ.get(KEY), reason=f"{KEY}가 없어 실제 API 평가를 건너뜀"),
 ]
 
 GOLDEN = json.loads((Path(__file__).parent / "golden.json").read_text(encoding="utf-8"))["cases"]
@@ -38,7 +38,8 @@ def test_golden_set(real_seeded: Session) -> None:
     from backend.config import Settings
     from backend.services import analysis
 
-    os.environ["CLAUDE_MODEL"] = os.environ.get("EVAL_CLAUDE_MODEL", os.environ["CLAUDE_MODEL"])
+    if model := os.environ.get("EVAL_CLAUDE_MODEL"):
+        os.environ["CLAUDE_MODEL"] = model
     llm = LLMClient(Settings())
     db = real_seeded
     student = db.scalars(select(User).where(User.role == "student")).first()

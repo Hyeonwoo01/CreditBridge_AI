@@ -11,6 +11,7 @@ from backend.models import (
     Syllabus,
     TransferRequest,
 )
+from backend.models.enums import EvaluationStatus, SyllabusStatus
 
 
 def get(session: Session, evaluation_id: int) -> CourseEvaluation | None:
@@ -32,6 +33,26 @@ def latest_for_syllabus(session: Session, syllabus_id: int) -> CourseEvaluation 
         .limit(1)
     )
     return session.scalars(stmt).first()
+
+
+def latest_done_for_institution(
+    session: Session, target_institution_id: int
+) -> list[tuple[CourseEvaluation, Syllabus]]:
+    """대상 대학의 분석이 끝난 최신 결과와 그 강의계획서, 최근 순 (문서를 지운 것은 빼고)."""
+    stmt = (
+        select(CourseEvaluation, Syllabus)
+        .join(Syllabus, Syllabus.id == CourseEvaluation.syllabus_id)
+        .join(TransferRequest, TransferRequest.id == CourseEvaluation.transfer_request_id)
+        .where(
+            TransferRequest.target_institution_id == target_institution_id,
+            CourseEvaluation.is_latest.is_(True),
+            CourseEvaluation.status == EvaluationStatus.DONE,
+            Syllabus.status == SyllabusStatus.READY,
+            Syllabus.raw_text != "",
+        )
+        .order_by(CourseEvaluation.id.desc())
+    )
+    return [(e, s) for e, s in session.execute(stmt)]
 
 
 def history_for_syllabus(session: Session, syllabus_id: int) -> list[CourseEvaluation]:

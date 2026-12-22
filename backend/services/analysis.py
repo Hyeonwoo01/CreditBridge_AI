@@ -38,6 +38,7 @@ from backend.repositories import requests as request_repo
 from backend.repositories import syllabi as syllabus_repo
 from backend.repositories import transcripts as transcript_repo
 from backend.repositories import users as user_repo
+from backend.schemas.evaluation import EvaluationOutput
 from backend.schemas.extraction import SyllabusExtraction
 from backend.schemas.results import CandidateResult, EvaluationResult
 from backend.schemas.transcript import TranscriptExtraction
@@ -296,7 +297,7 @@ def add_supplement(
 # ---------- 과목 비교 ----------
 
 
-def _references(
+def references(
     session: Session, target_institution_id: int, extraction: SyllabusExtraction
 ) -> list[matching.Reference]:
     """학과 필터로 고른 후보 과목과 각 과목의 기준 강의계획서·필수 개념."""
@@ -331,6 +332,80 @@ def _input_hash(prompt_version: str, model: str, prompt: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
+@dataclass
+class Judged:
+    """AI 비교 출력에 근거 검증과 추천 규칙(services/scoring.py)을 적용한 결과 (DB에 저장하기 전)."""
+
+    scored: list[tuple[scoring.Score, CandidateResult]]  # 점수 높은 후보부터
+    spans: list[matching.VerifiedSpan]
+    counts: evidence.QuoteCounts
+    recommendation: str
+    confidence: str
+    candidate_course_id: int | None
+
+
+def judge(
+    output: EvaluationOutput,
+    refs: list[matching.Reference],
+    student_text: str,
+    syllabus_id: int,
+    extraction: SyllabusExtraction,
+) -> Judged:
+    """AI 출력 → 후보 점수와 추천. 분석(evaluate_syllabus)과 비교 실험(baseline_comparison)이 같은 규칙을 쓴다."""
+    sparse = scoring.is_sparse(len(extraction.weekly_topics), len(extraction.learning_outcomes))
+    refs_by_code = {r.code.lower(): r for r in refs}
+    non_teaching = evidence.non_teaching_regions(student_text, extraction.prerequisites + extraction.textbooks)
+    counts = evidence.QuoteCounts()
+    spans: list[matching.VerifiedSpan] = []
+    scored: list[tuple[scoring.Score, CandidateResult]] = []
+    for judgment in output.candidates[:3]:
+        ref = refs_by_code.get(judgment.course_code.strip().lower())
+        if ref is None:
+            continue
+        concepts, found = matching.concept_results(judgment, ref, student_text, syllabus_id, non_teaching, counts)
+        for c in concepts:
+            c.coverage = scoring.apply_verification(c.status, c.coverage, c.verified)
+            scoring.apply_depth(c)
+        spans += found
+        score = scoring.score_candidate(
+            concepts, judgment.level, sparse_document=sparse, elective_eligible=output.elective_eligible
+        )
+        result = CandidateResult(
+            course_id=ref.course_id,
+            course_code=ref.code,
+            course_title=ref.title,
+            credits=ref.credits,
+            level=judgment.level,
+            level_note=judgment.level_note,
+            summary=judgment.summary,
+            level_note_en=judgment.level_note_en,
+            summary_en=judgment.summary_en,
+            coverage=score.coverage,
+            concepts=concepts,
+            review_items=matching.review_item_results(judgment, ref, student_text),
+        )
+        scored.append((score, result))
+    scored.sort(key=lambda pair: pair[0].adjusted, reverse=True)
+
+    if scored:
+        best_score, best = scored[0]
+        # 커버리지가 낮으면 특정 과목으로 억지 매핑하지 않는다 (선택 인정·불인정만 추천).
+        # 정보 부족이면 판단 대상 후보로 남겨 무엇을 보완할지 보여준다.
+        keep = best_score.adjusted >= scoring.ELECTIVE_MIN or best_score.recommendation == Recommendation.INSUFFICIENT
+        return Judged(
+            scored,
+            spans,
+            counts,
+            best_score.recommendation,
+            best_score.confidence,
+            best.course_id if keep else None,
+        )
+    if sparse:
+        return Judged(scored, spans, counts, Recommendation.INSUFFICIENT, "low", None)
+    recommendation = Recommendation.ELECTIVE if output.elective_eligible else Recommendation.NONE
+    return Judged(scored, spans, counts, recommendation, "medium", None)
+
+
 def evaluate_syllabus(session: Session, syllabus_id: int, *, llm: LLMClient) -> CourseEvaluation | None:
     student = syllabus_repo.get(session, syllabus_id)
     if student is None or student.transfer_request_id is None or student.status != SyllabusStatus.READY:
@@ -340,7 +415,7 @@ def evaluate_syllabus(session: Session, syllabus_id: int, *, llm: LLMClient) -> 
     if request is None or extraction is None:
         return None
 
-    refs = _references(session, request.target_institution_id, extraction)
+    refs = references(session, request.target_institution_id, extraction)
     prompt, prompt_version = matching.build_prompt(
         request.target_institution.name, refs, student.credits, student.raw_text
     )
@@ -384,48 +459,15 @@ def evaluate_syllabus(session: Session, syllabus_id: int, *, llm: LLMClient) -> 
         return evaluation
 
     output = result.output
-    sparse = scoring.is_sparse(len(extraction.weekly_topics), len(extraction.learning_outcomes))
-    refs_by_code = {r.code.lower(): r for r in refs}
-    non_teaching = evidence.non_teaching_regions(student.raw_text, extraction.prerequisites + extraction.textbooks)
-    counts = evidence.QuoteCounts()
-    spans: list[matching.VerifiedSpan] = []
-    scored: list[tuple[scoring.Score, CandidateResult]] = []
-    for judgment in output.candidates[:3]:
-        ref = refs_by_code.get(judgment.course_code.strip().lower())
-        if ref is None:
-            continue
-        concepts, found = matching.concept_results(judgment, ref, student.raw_text, student.id, non_teaching, counts)
-        for c in concepts:
-            c.coverage = scoring.apply_verification(c.status, c.coverage, c.verified)
-            scoring.apply_depth(c)
-        spans += found
-        score = scoring.score_candidate(
-            concepts, judgment.level, sparse_document=sparse, elective_eligible=output.elective_eligible
-        )
-        scored.append(
-            (
-                score,
-                CandidateResult(
-                    course_id=ref.course_id,
-                    course_code=ref.code,
-                    course_title=ref.title,
-                    credits=ref.credits,
-                    level=judgment.level,
-                    level_note=judgment.level_note,
-                    summary=judgment.summary,
-                    level_note_en=judgment.level_note_en,
-                    summary_en=judgment.summary_en,
-                    coverage=score.coverage,
-                    concepts=concepts,
-                    review_items=matching.review_item_results(judgment, ref, student.raw_text),
-                ),
-            )
-        )
-    scored.sort(key=lambda pair: pair[0].adjusted, reverse=True)
+    judged = judge(output, refs, student.raw_text, student.id, extraction)
+    scored, counts, spans = judged.scored, judged.counts, judged.spans
 
     warnings: list[str] = []
     warnings_en: list[str] = []  # AI가 쓴 경고만 영어를 함께 둔다. 고정 문구는 ""(화면에서 번역)
     summary_en = ""
+    evaluation.candidate_course_id = judged.candidate_course_id
+    evaluation.recommendation = judged.recommendation
+    evaluation.confidence = judged.confidence
     if scored:
         best_score, best = scored[0]
         if best.level == "lower":
@@ -440,24 +482,12 @@ def evaluate_syllabus(session: Session, syllabus_id: int, *, llm: LLMClient) -> 
                     "전적 과목 {credits}학점이 {code}의 {target}학점보다 적어요. 학점 차이만큼 부분 인정될 수 있어요."
                 ).format(credits=f"{student.credits:g}", code=best.course_code, target=f"{best.credits:g}")
             )
-        # 커버리지가 낮으면 특정 과목으로 억지 매핑하지 않는다 (선택 인정·불인정만 추천).
-        # 정보 부족이면 판단 대상 후보로 남겨 무엇을 보완할지 보여준다.
-        keep = best_score.adjusted >= scoring.ELECTIVE_MIN or best_score.recommendation == Recommendation.INSUFFICIENT
-        evaluation.candidate_course_id = best.course_id if keep else None
-        evaluation.recommendation = best_score.recommendation
-        evaluation.confidence = best_score.confidence
         evaluation.coverage = round(best_score.coverage, 3)
         evaluation.level_flag = best.level
         evaluation.summary = best.summary
         summary_en = best.summary_en
         missing_concepts = best_score.missing_concepts
     else:
-        if sparse:
-            evaluation.recommendation = Recommendation.INSUFFICIENT
-            evaluation.confidence = "low"
-        else:
-            evaluation.recommendation = Recommendation.ELECTIVE if output.elective_eligible else Recommendation.NONE
-            evaluation.confidence = "medium"
         evaluation.summary = output.no_match_reason
         summary_en = output.no_match_reason_en
         missing_concepts = []
