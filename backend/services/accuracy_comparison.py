@@ -10,9 +10,10 @@
 공개 목록에는 인정한 결과만 있어서 '불인정'을 맞히는지는 잴 수 없다.
 
 조건
-- 후보 과목은 우리가 고른 것(ai/candidates.py)을 모두에게 똑같이 준다. 정답 과목이 후보에서 빠지면 우리 분석은 그대로
-  틀리게 두고, 다른 LLM에는 정답 학과의 과목을 더해서 준다 (우리 실수로 다른 쪽이 손해 보지 않게).
-- 후보는 과목 목록에 적힌 순서로 준다. 정답이 늘 앞에 오면 점수가 부풀려지므로 목록은 과목 코드 순이어야 한다.
+- 후보 과목은 우리가 과목명으로 고른 것(ai/candidates.shortlist, 최대 12개)을 모두에게 똑같이 준다. 정답 과목이 빠지면
+  우리 분석은 그대로 틀리게 두고, 다른 LLM에는 정답 학과의 과목을 더해서 준다 (우리 실수로 다른 쪽이 손해 보지 않게).
+- 다른 LLM에는 후보를 과목 목록에 적힌 순서로 준다. 우리가 매긴 순서가 힌트가 되지 않게 하려는 것이다. 정답이 앞에
+  몰리지 않도록 목록은 과목 코드 순이어야 한다.
 - 필수 개념은 원래 학과가 정한다. 여기서는 우리 분석과 같은 모델이 대상 대학 자료만 보고 뽑은 목록을 쓴다.
 - 모든 방식이 답한 과목만 비교한다.
 
@@ -22,10 +23,10 @@ DB를 쓰지 않는다. AI의 답은 Store에 남겨 두어, 끊겼다 다시 �
 import hashlib
 import logging
 import math
-import re
+import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol
 
 from backend.ai import accuracy, candidates, evidence, llm_client, matching
@@ -52,7 +53,7 @@ class Store(Protocol):
 
 @dataclass
 class Course:
-    """대상 대학 과목 하나: 공식 과목 설명과 공개 강의계획서 원문."""
+    """대상 대학 과목 하나: 공식 과목 설명과 공개 강의계획서 원문 (강의계획서가 공개되지 않은 대학은 빈 글)."""
 
     code: str
     title: str
@@ -92,17 +93,16 @@ class Item:
 
     case: Case
     extraction: SyllabusExtraction
-    ours: list[matching.Reference]  # 우리가 고른 후보
+    ours: list[matching.Reference]  # 우리가 개념을 비교할 과목 (최대 3개, 가까운 순)
     plain: list[matching.Reference]  # 다른 LLM에 주는 후보 (정답이 빠졌으면 정답 학과의 과목을 더한 것)
-
-    @property
-    def filter_hit(self) -> bool:
-        return self.case.kind == "elective" or bool({r.code for r in self.ours} & set(self.case.accept))
+    shortlisted: bool  # 과목명으로 고른 후보에 정답이 있었나 (elective는 정답 과목이 없어 늘 참)
+    tokens: tuple[int, int]  # 여기까지 우리 분석이 쓴 토큰 (추출과 후보 고르기)
 
 
 @dataclass(frozen=True)
 class Answer:
     course: str  # 가장 가깝다고 답한 과목, 없으면 ""
+    shown: tuple[str, ...]  # 답한 과목 전부. 우리는 교수 화면에 나가는 후보(최대 3개), 다른 LLM은 하나
     result: str  # direct | elective | none | insufficient
     quotes: int  # 화면에 나가는 인용 수
     invented: int  # 그중 원문에 없는 낱말이 든 것
@@ -114,6 +114,7 @@ class Score:
 
     name: str
     found: list[bool] = field(default_factory=list)  # direct 과목: 정답 과목을 골랐는가
+    shown: list[bool] = field(default_factory=list)  # direct 과목: 화면에 나가는 후보 안에 정답이 있는가
     exact: list[bool] = field(default_factory=list)  # direct 과목: 정답 과목을 골라 직접 인정까지 추천했는가
     held: int = 0  # direct 과목 중 정보 부족으로 보류
     elective: int = 0  # elective 과목 수
@@ -153,25 +154,27 @@ def _saved[T](store: Store, key: str, ask: Callable[[], T], dump: Callable[[T], 
     return value
 
 
-def _extract(llm: LLMClient, store: Store, name: str, text: str) -> SyllabusExtraction:
+def _extract(llm: LLMClient, store: Store, name: str, text: str) -> tuple[SyllabusExtraction, tuple[int, int]]:
     saved = _saved(
         store,
         _key("extract", llm.model, name, text),
         lambda: extract_syllabus(llm, text).output,
         lambda o: o.model_dump(),
     )
-    return SyllabusExtraction.model_validate(saved["output"])
+    return SyllabusExtraction.model_validate(saved["output"]), (saved["tokens"][0], saved["tokens"][1])
 
 
-def course_text(course: Course, fields: SyllabusExtraction) -> str:
+def course_text(course: Course, fields: SyllabusExtraction | None) -> str:
     """기준 강의계획서: 공식 과목 설명과, 공개 강의계획서에 그대로 적힌 학습 목표·주차 주제 (학칙·연락처는 뺀다)."""
+    parts = [f"{course.code} {course.title}", course.description]
+    if fields is None:
+        return "\n".join(p for p in parts if p)
 
     def written(item: str) -> bool:
         return bool(item.strip()) and evidence.locate(course.syllabus, item) is not None
 
     outcomes = [f"- {o.strip()}" for o in fields.learning_outcomes if written(o)]
     topics = [f"{w.label}: {w.topic}".strip(": ") for w in fields.weekly_topics if written(w.topic)]
-    parts = [f"{course.code} {course.title}", course.description]
     if outcomes:
         parts += ["Learning outcomes", *outcomes]
     if topics:
@@ -179,49 +182,64 @@ def course_text(course: Course, fields: SyllabusExtraction) -> str:
     return "\n".join(p for p in parts if p)
 
 
-def prepare_course(llm: LLMClient, store: Store, institution: str, course: Course, number: int) -> matching.Reference:
-    """대상 과목 → 비교에 쓸 기준 강의계획서와 필수 개념. 출신 대학 자료는 쓰지 않는다."""
-    text = course_text(course, _extract(llm, store, course.code, course.syllabus))
-    saved = _saved(
-        store,
-        _key("concepts", llm.model, course.code, text),
-        lambda: accuracy.required_concepts(llm, institution, text).output,
-        lambda o: o.model_dump(),
-    )
-    concepts = list(dict.fromkeys(c.strip() for c in saved["output"]["concepts"] if c.strip()))[:MAX_CONCEPTS]
-    return matching.Reference(
-        number, course.code, course.title, course.credits, course.level, number, text, concepts, course.department
-    )
+class Catalog:
+    """대상 대학 과목. 기준 강의계획서와 필수 개념은 쓸 때 정리한다 (카탈로그 전체는 수천 과목이라)."""
+
+    def __init__(self, llm: LLMClient, store: Store, institution: str, courses: Sequence[Course]) -> None:
+        self.institution = institution
+        self.courses = list(courses)
+        self._llm, self._store = llm, store
+        self._numbers = {c.code: n for n, c in enumerate(self.courses, 1)}
+        self._locks: dict[str, threading.Lock] = {}  # 같은 과목을 동시에 두 번 묻지 않게
+
+    def reference(self, course: Course) -> matching.Reference:
+        """비교에 쓸 기준 강의계획서. 필수 개념은 비어 있다."""
+        fields = None
+        if course.syllabus:
+            with self._locks.setdefault(course.code, threading.Lock()):
+                fields = _extract(self._llm, self._store, course.code, course.syllabus)[0]
+        number, text = self._numbers[course.code], course_text(course, fields)
+        return matching.Reference(
+            number, course.code, course.title, course.credits, course.level, number, text, [], course.department
+        )
+
+    def with_concepts(self, ref: matching.Reference) -> matching.Reference:
+        """학과가 정하는 필수 개념을 대신할 목록까지 채운 것. 출신 대학 자료는 쓰지 않는다."""
+        with self._locks.setdefault(ref.code, threading.Lock()):
+            saved = _saved(
+                self._store,
+                _key("concepts", self._llm.model, ref.code, ref.text),
+                lambda: accuracy.required_concepts(self._llm, self.institution, ref.text).output,
+                lambda o: o.model_dump(),
+            )
+        concepts = dict.fromkeys(c.strip() for c in saved["output"]["concepts"] if c.strip())
+        return replace(ref, concepts=list(concepts)[:MAX_CONCEPTS])
 
 
-def prepare_case(
-    llm: LLMClient,
-    store: Store,
-    institution: str,
-    case: Case,
-    courses: Sequence[Course],
-    refs: dict[str, matching.Reference],
-    departments: Sequence[str],
-) -> Item | None:
-    """출신 과목 → 후보까지 고른 Item. 비교할 후보가 하나도 없는 elective 과목은 뺀다(None).
+def prepare_case(llm: LLMClient, store: Store, catalog: Catalog, case: Case) -> Item | None:
+    """출신 과목 → 후보와 가까운 순서까지 정한 Item (운영과 같은 ai/candidates.py). 비교할 후보가 하나도 없는 elective
+    과목은 뺀다(None)."""
+    extraction, tokens = _extract(llm, store, case.id, case.text)
+    spent = [tokens]
 
-    departments는 대상 대학의 모든 학과 이름. 운영과 똑같이 AI가 여기서 후보 학과를 고른다."""
-    extraction = _extract(llm, store, case.id, case.text)
-    prompt = candidates.department_prompt(institution, departments, extraction)
-    chosen = _saved(
-        store,
-        _key("departments", llm.model, case.id, prompt),
-        lambda: candidates.choose_departments(llm, prompt, departments),
-        lambda names: names,
-    )["output"]
-    usable = [c for c in courses if c.code in refs]
-    ours = [refs[c.code] for c in candidates.select(usable, extraction.disciplines, chosen)]
-    plain = ours
-    picked = {r.code for r in ours}
-    if case.kind == "direct" and not picked & set(case.accept):
-        right = {c.department for c in usable if c.code in case.accept}
-        plain = [refs[c.code] for c in usable if c.code in picked or c.department in right]
-    return Item(case, extraction, ours, plain) if plain else None
+    def once(step: str, prompt: str, ask: Callable[[], list[str]]) -> list[str]:
+        saved = _saved(store, _key(step, llm.model, case.id, prompt), ask, lambda names: names)
+        spent.append((saved["tokens"][0], saved["tokens"][1]))
+        return list(saved["output"])
+
+    picked = candidates.shortlist(llm, catalog.institution, catalog.courses, extraction, once)
+    refs = [catalog.reference(c) for c in picked]
+    ours = candidates.nearest(llm, catalog.institution, refs, case.credits, case.text, once)
+    codes = {c.code for c in picked}
+    hit = case.kind == "elective" or bool(codes & set(case.accept))
+    if not hit:
+        right = {c.department for c in catalog.courses if c.code in case.accept}
+        codes |= {c.code for c in catalog.courses if c.department in right}
+    plain = [catalog.reference(c) for c in catalog.courses if c.code in codes]
+    if not plain:
+        return None
+    total = (sum(t for t, _ in spent), sum(t for _, t in spent))
+    return Item(case, extraction, [catalog.with_concepts(r) for r in ours], plain, hit, total)
 
 
 def _normal(code: str) -> str:
@@ -229,12 +247,7 @@ def _normal(code: str) -> str:
 
 
 def _course_of(said: str, refs: Sequence[matching.Reference]) -> str:
-    """답에 적힌 과목 코드. 띄어쓰기·대소문자가 다르거나 뒤에 과목명을 붙여 적어도 같은 과목으로 읽는다."""
-    for ref in refs:
-        code = r"\s*".join(map(re.escape, _normal(ref.code)))
-        if re.match(rf"\s*{code}(?![A-Za-z0-9])", said, re.IGNORECASE):
-            return _normal(ref.code)
-    return _normal(said)
+    return _normal(candidates.find_code(said, [r.code for r in refs]) or said)
 
 
 def _ask(system: System, store: Store, institution: str, item: Item) -> tuple[Answer, tuple[int, int]] | None:
@@ -263,16 +276,18 @@ def _ask(system: System, store: Store, institution: str, item: Item) -> tuple[An
         output = EvaluationOutput.model_validate(saved["output"])
         judged = analysis.judge(output, refs, case.text, 0, item.extraction)
         quotes = [e.text for _, c in judged.scored for k in c.concepts for e in k.source_evidence]
-        course, result = judged.scored[0][1].course_code if judged.scored else "", judged.recommendation
+        said, result = [c.course_code for _, c in judged.scored], judged.recommendation
     else:
         plain = accuracy.ClosestCourseOutput.model_validate(saved["output"])
         quotes = [q for q in plain.quotes if q.strip()]
-        course, result = plain.course_code, plain.result
+        said, result = [plain.course_code] if plain.course_code.strip() else [], plain.result
     invented = sum(
         evidence.locate(case.text, quote) is None and bool(missing_words(case.text, quote)) for quote in quotes
     )
-    tokens = saved["tokens"]
-    return Answer(_course_of(course, refs), str(result), len(quotes), invented), (tokens[0], tokens[1])
+    before = item.tokens if system.ours else (0, 0)
+    tokens = (before[0] + saved["tokens"][0], before[1] + saved["tokens"][1])
+    shown = tuple(_course_of(course, refs) for course in said)
+    return Answer(shown[0] if shown else "", shown, str(result), len(quotes), invented), tokens
 
 
 def run(
@@ -308,8 +323,10 @@ def run(
 
 def _add(score: Score, case: Case, answer: Answer) -> None:
     if case.kind == "direct":
-        found = answer.course in {_normal(code) for code in case.accept}
+        right = {_normal(code) for code in case.accept}
+        found = answer.course in right
         score.found.append(found)
+        score.shown.append(bool(right & set(answer.shown)))
         score.exact.append(found and answer.result == "direct")
         score.held += answer.result == "insufficient"
     else:

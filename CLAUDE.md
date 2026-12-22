@@ -19,7 +19,7 @@ docs/API_Spec.md(API 명세: 엔드포인트 목록·JSON API·화면별 조회 
 - Alembic으로만 스키마 변경 (db/init.sql·db/data.sql은 scripts/export_db_sql.sh로 다시 만든다)
 - Celery 5 + Redis 7: 오래 걸리는 작업은 모두 Celery로
 - LLM은 Anthropic 공식 SDK(Claude) 또는 OpenAI 공식 SDK(GPT)만 사용 (Settings.llm_provider로 선택), LangChain/LlamaIndex 금지
-- 임베딩·벡터 검색은 MVP에서 쓰지 않음 (후보 과목은 학과 필터 후 AI(Claude 또는 GPT)가 직접 비교)
+- 임베딩·벡터 검색은 MVP에서 쓰지 않음 (후보 과목은 AI(Claude 또는 GPT)가 과목명과 기준 강의계획서를 읽고 고른 뒤 직접 비교)
 - PDF: PyMuPDF만 사용
 - 웹 푸시: pywebpush만 사용 (서버 발송은 backend/services/push.py 한 곳, 무거운 의존성이라 보낼 때만 import)
 - 화면: Jinja2 + HTMX + Tailwind, React/Vue 금지
@@ -35,7 +35,7 @@ docs/API_Spec.md(API 명세: 엔드포인트 목록·JSON API·화면별 조회 
 - 프롬프트는 backend/ai/prompts/*.md 파일로 관리 (첫 줄 `<!-- version: ... -->`, 바꾸면 버전을 올린다)
 - 환경변수는 backend/config.py의 Settings로만 읽기
 - 모델 ID는 Settings.claude_model·openai_model 사용, 하드코딩 금지
-- 후보 과목 선정은 backend/ai/candidates.py(AI가 대상 대학 학과 목록에서 최대 3개 학과를 고르고 그 학과의 과목 최대 30개, 고르지 못하면 분야 이름으로 맞춤), 개념 비교는 backend/ai/matching.py
+- 후보 과목 선정은 backend/ai/candidates.py(AI가 과목명 목록에서 최대 12개를 고르고, 그 기준 강의계획서를 읽어 가까운 순서로 최대 3개. 과목이 800개를 넘으면 학과부터 최대 6개로 좁히고, AI가 고르지 못하면 분야 이름으로 맞춤), 개념 비교는 backend/ai/matching.py
 - 추천 등급·신뢰도 규칙은 backend/services/scoring.py 한 곳. 규칙을 바꾸면 RULES_VERSION을 올린다 (같은 입력 결과 재사용 키에 포함)
 
 ## 반드시 지킬 것

@@ -429,7 +429,7 @@ erDiagram
 | raw_text | TEXT | NN | 추출 글자 (보완 자료는 `[보완 자료: 이름]` 표시 뒤에 덧붙임) |
 | page_offsets | JSONB | null | 원본 PDF 쪽별 글자 위치 (FR-25) |
 | course_code · course_title · credits | VARCHAR(50) · VARCHAR(255) · DECIMAL(4,1) | NN·NN·null | 추출한 과목 정보 (검색용으로 JSON 밖에 둠) |
-| extracted_json | JSONB | null | 6개 필드 구조화 결과 (FR-03·04)와 AI가 고른 후보 학과 `target_departments`(key 질문의 해시·names 학과 이름, FR-05) |
+| extracted_json | JSONB | null | 6개 필드 구조화 결과 (FR-03·04)와 후보를 고를 때 AI가 한 답 `candidate_choices`(단계 departments·shortlist·closest마다 key 질문의 해시·picked 고른 학과 이름이나 과목 코드, FR-05) |
 | extraction_model | VARCHAR(100) | null | 추출에 쓴 모델 |
 | quality_score | DECIMAL(4,3) | null | 인식 품질 0~1 (FR-01) |
 | injection_flags | JSONB | null | 판정 유도 의심 문구 줄 (FR-14) |
@@ -457,7 +457,7 @@ erDiagram
 | coverage_json | JSONB | null | 후보 3개·개념별 판단·근거·정보 부족 진단·경고, 한국어·영어 설명, 후보마다 분야별 확인 항목 미리 채우기 `review_items`(key·status found/not_found/unverified·원문과 일치한 인용과 위치, evaluation-v4부터) |
 | summary | TEXT | NN | 요약 (한국어) |
 | input_hash | VARCHAR(64) | IX, null | 프롬프트 버전·규칙 버전·모델·입력의 해시 (같으면 결과 재사용) |
-| prompt_version · model | VARCHAR(20) · VARCHAR(100) | null | evaluation-v4 등 |
+| prompt_version · model | VARCHAR(20) · VARCHAR(100) | null | evaluation-v5 등 |
 | error_message | VARCHAR(500) | null | 실패 사유 |
 | is_latest | BOOLEAN | NN, IX | 그 강의계획서의 최신 분석 (`syllabus_id, is_latest` 복합 IX) |
 | quotes_total · quotes_unmatched · quotes_non_teaching | INT · INT · INT | null | AI가 낸 인용 구절 수, 원문에 없어 버린 수, 선수과목·교재 칸이나 부정 문장이라 버린 수 (프롬프트 버전별 환각 지표, 0008). 이전 결과를 재사용한 행은 비움 |

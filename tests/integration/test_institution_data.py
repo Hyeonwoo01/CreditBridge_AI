@@ -199,13 +199,22 @@ def test_course_import_and_reference_upload_feed_ai_comparison(
     seeded.expire_all()
     assert seeded.get(Course, ode.id).reference_syllabus_id == ref.id  # type: ignore[union-attr]
 
-    # 학생 미적분 강의계획서를 분석하면 새 과목과 학과가 정한 필수 개념이 비교 후보로 들어간다
+    # 새 과목은 바로 후보가 되고, 가까운 과목은 기준 강의계획서나 학과가 정한 필수 개념으로 비교한다
     student_token = login(client, "jiwon@student.example")
     rid = new_request(client, seeded, student_token)
-    upload(client, rid, student_token, "calculus.txt")
+    weeks = ["First-order equations", "Second-order equations", "Laplace transform", "Linear systems"]
+    text = "MATH 240 Ordinary Differential Equations\n3 credits\n\nWeekly Schedule\n"
+    text += "\n".join(f"Week {n}: {topic}" for n, topic in enumerate(weeks, 1))
+    client.post(
+        f"/student/requests/{rid}/syllabi",
+        files=[("files", ("ode240.pdf", text_to_pdf(text), "application/pdf"))],
+        data={"csrf_token": student_token},
+    )
+    assert "MATH 2255 | " in fake_llm.prompts("CourseShortlist")[-1]
     prompt = fake_llm.prompts("EvaluationOutput")[-1]
     assert '"course_code": "MATH 2255"' in prompt and '"First-order equations", "Laplace transform"' in prompt
-    assert '"Limits", "Derivatives", "Integrals"' in prompt
+    upload(client, new_request(client, seeded, student_token), student_token, "calculus.txt")
+    assert '"Limits", "Derivatives", "Integrals"' in fake_llm.prompts("EvaluationOutput")[-1]
 
 
 # ---------- 출신 대학 ----------

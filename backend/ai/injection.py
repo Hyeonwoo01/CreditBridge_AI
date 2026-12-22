@@ -19,6 +19,8 @@ WRAPPER_TAGS = (
     "candidate",
     "transcript",
     "departments",
+    "courses",
+    "candidates",
     "prior_course",
 )
 # 폭 없는 공백·방향 바꾸기 문자 등 화면에 안 보이는 문자

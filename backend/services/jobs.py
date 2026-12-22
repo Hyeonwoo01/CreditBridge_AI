@@ -242,6 +242,8 @@ class Health:
 USAGE_PURPOSES = {
     "SyllabusExtraction": N_("강의계획서 정보 추출"),
     "DepartmentChoice": N_("후보 학과 고르기"),
+    "CourseShortlist": N_("후보 과목 고르기"),
+    "ClosestCourses": N_("가장 가까운 과목 고르기"),
     "EvaluationOutput": N_("개념 비교"),
     "PageTranscription": N_("스캔 쪽 글자 옮기기"),
     "TranscriptExtraction": N_("성적표 읽기"),

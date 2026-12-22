@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from backend.ai.candidates import matches
 from backend.ai.llm_client import Effort, LLMClient, LLMResult, record_usage
 from backend.errors import LLMError
-from backend.schemas.departments import DepartmentChoice
+from backend.schemas.candidate_choice import ClosestCourses, CourseShortlist, DepartmentChoice
 from backend.schemas.evaluation import CandidateJudgment, ConceptJudgment, EvaluationOutput, ReviewItemFinding
 from backend.schemas.extraction import SyllabusExtraction, WeeklyTopic
 from backend.schemas.transcript import TranscriptExtraction, TranscriptLine
@@ -66,6 +66,16 @@ def _block(prompt: str, tag: str) -> str:
     return body.strip("\n")
 
 
+def _best_line(want: set[str], lines: list[str]) -> tuple[str, float]:
+    """낱말이 가장 많이 겹치는 줄과 겹친 비율(0~1)."""
+    best, best_score = "", 0.0
+    for line in lines:
+        score = len(want & tokens(line)) / max(len(want), 1)
+        if score > best_score:
+            best, best_score = line, score
+    return best, best_score
+
+
 def _section(lines: list[str], header: str) -> list[str]:
     out: list[str] = []
     capture = False
@@ -81,7 +91,8 @@ def _section(lines: list[str], header: str) -> list[str]:
 class DemoLLM(LLMClient):
     """Claude를 부르지 않고 프롬프트 종류에 맞는 그럴듯한 구조화 출력을 만든다 (공개 데모·테스트용).
 
-    추출은 강의계획서 글의 "Week N:" 줄·과목 코드·학점을 읽고, 후보 학과는 분야 이름과 낱말이 맞는 학과를 고른다.
+    추출은 강의계획서 글의 "Week N:" 줄·과목 코드·학점을 읽는다. 후보 과목은 분야 이름과 낱말이 맞는 학과의 과목이고,
+    가까운 순서는 주차 줄의 낱말이 겹치는 정도로 정한다.
     개념 비교는 기준 개념과 학생 강의계획서 줄의 낱말이 얼마나 겹치는지로 다룸/부분/없음을 정한다.
     실제 판단이 아니므로 데모 화면에서만 쓴다.
     첫 개념에는 원문에 없는 구절을 하나 섞어, 근거 검증(backend/ai/evidence.py)이 걸러내는 모습을 보여 준다."""
@@ -113,6 +124,10 @@ class DemoLLM(LLMClient):
             out = self._extract(_block(prompt, "syllabus"))
         elif output_model is DepartmentChoice:
             out = self._departments(_block(prompt, "departments"), _block(prompt, "prior_course"))
+        elif output_model is CourseShortlist:
+            out = self._shortlist(_block(prompt, "courses"), _block(prompt, "prior_course"))
+        elif output_model is ClosestCourses:
+            out = self._closest(prompt)
         elif output_model is EvaluationOutput:
             out = self._evaluate(prompt)
         elif output_model is TranscriptExtraction:
@@ -163,17 +178,45 @@ class DemoLLM(LLMClient):
         }.get(prefix, [])
 
     @staticmethod
-    def _departments(names: str, course: str) -> DepartmentChoice:
+    def _fields(course: str) -> list[str]:
         field = next((ln.removeprefix("Field:") for ln in course.splitlines() if ln.startswith("Field:")), "")
-        disciplines = [d for d in field.split(",") if d.strip()]
-        return DepartmentChoice(departments=[n for d in disciplines for n in names.splitlines() if matches(d, n)])
+        return [d for d in field.split(",") if d.strip()]
+
+    def _departments(self, names: str, course: str) -> DepartmentChoice:
+        listed = names.splitlines()
+        return DepartmentChoice(departments=[n for d in self._fields(course) for n in listed if matches(d, n)])
+
+    def _shortlist(self, courses: str, course: str) -> CourseShortlist:
+        """분야 이름과 낱말이 맞는 학과의 과목을 모두 고른다."""
+        titles: dict[str, list[str]] = {}
+        department = ""
+        for line in courses.splitlines():
+            if line.startswith("## "):
+                department = line.removeprefix("## ")
+            else:
+                titles.setdefault(department, []).append(line.split(" | ")[0])
+        picked = [n for d in self._fields(course) for n in titles if matches(d, n)]
+        return CourseShortlist(course_codes=[code for name in dict.fromkeys(picked) for code in titles[name]])
+
+    @staticmethod
+    def _closest(prompt: str) -> ClosestCourses:
+        """주차 줄이 많이 겹치는 과목부터. 같으면 과목명의 낱말이 많이 나오는 과목부터."""
+        student = _block(prompt, "student_syllabus")
+        lines = [ln.strip() for ln in student.splitlines() if len(ln.strip()) > 8]
+        scored = []
+        for raw in re.findall(r"<candidate>\n(.*?)\n</candidate>", _block(prompt, "candidates"), re.S):
+            header = json.loads(raw.split("\n", 1)[0])
+            weeks = [tokens(ln.split(": ", 1)[-1]) for ln in raw.splitlines() if ln.startswith("Week ")]
+            overlap = sum(_best_line(want, lines)[1] for want in weeks) / max(len(weeks), 1)
+            scored.append((-overlap, -len(tokens(header["title"]) & tokens(student)), header["course_code"]))
+        return ClosestCourses(closest=[code for *_, code in sorted(scored)][:3])
 
     def _evaluate(self, prompt: str) -> EvaluationOutput:
         student = _block(prompt, "student_syllabus")
         student_lines = [ln.strip() for ln in student.splitlines() if len(ln.strip()) > 8]
         week_lines = [ln for ln in student_lines if ln.startswith("Week ")]
         thin = len(week_lines) < 4
-        candidates = []
+        chosen = []
         for raw in re.findall(r"<candidate>\n(.*?)\n</candidate>", _block(prompt, "catalog_candidates"), re.S):
             header = json.loads(raw.split("\n", 1)[0])
             reference = _block(raw, "reference_syllabus")
@@ -183,11 +226,7 @@ class DemoLLM(LLMClient):
                 ref_line = ref_lines[i] if i < len(ref_lines) else ""
                 ref_sentence = ref_line.split(": ", 1)[-1]
                 want = tokens(name) | tokens(ref_sentence)
-                best, best_score = "", 0.0
-                for ln in student_lines:
-                    score = len(want & tokens(ln)) / max(len(want), 1)
-                    if score > best_score:
-                        best, best_score = ln, score
+                best, best_score = _best_line(want, student_lines)
                 if thin:
                     status, coverage = "unclear", 0
                 elif best_score >= 0.34:
@@ -211,26 +250,20 @@ class DemoLLM(LLMClient):
                     )
                 )
             avg = sum(c.coverage for c in concepts) / max(len(concepts), 1)
-            title_overlap = len(tokens(header.get("title", "")) & tokens(student))
             if avg >= 15 or thin:
                 level = "lower" if header["course_code"] == "MATH 1050" else "same"
-                candidates.append(
-                    (
-                        (avg, title_overlap),
-                        CandidateJudgment(
-                            course_code=header["course_code"],
-                            level=level,
-                            level_note="",
-                            level_note_en="",
-                            concepts=concepts,
-                            summary=self.SUMMARY,
-                            summary_en=self.SUMMARY_EN,
-                            review_items=self._review_items(header.get("review_items", []), student_lines),
-                        ),
+                chosen.append(
+                    CandidateJudgment(
+                        course_code=header["course_code"],
+                        level=level,
+                        level_note="",
+                        level_note_en="",
+                        concepts=concepts,
+                        summary=self.SUMMARY,
+                        summary_en=self.SUMMARY_EN,
+                        review_items=self._review_items(header.get("review_items", []), student_lines),
                     )
                 )
-        candidates.sort(key=lambda p: p[0], reverse=True)
-        chosen = [c for _, c in candidates[:3]]
         if thin:
             chosen = chosen[:1]
         return EvaluationOutput(

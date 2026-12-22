@@ -87,11 +87,11 @@ def test_concept_mentioned_in_one_week_is_partial_when_reference_spends_more() -
         assert c.status == "taught" and c.coverage == 0.95 and not c.shallow
 
 
-def test_rank_puts_direct_first_then_more_overlap_without_the_level_penalty() -> None:
-    def score(coverage: int, level: str) -> tuple[bool, float]:
-        return rank(
-            score_candidate([concept("taught", coverage)] * 4, level, sparse_document=False, elective_eligible=True)
-        )
+def test_rank_puts_direct_first_then_the_closest_course() -> None:
+    def order(coverage: int, level: str, nearness: int) -> tuple[bool, int]:
+        judged = [concept("taught", coverage)] * 4
+        return rank(score_candidate(judged, level, sparse_document=False, elective_eligible=True), nearness)
 
-    assert score(62, "lower") > score(58, "same")  # 더 많이 겹치면 수준이 낮아도 먼저 (예전에는 0.47 < 0.58)
-    assert score(76, "same") > score(90, "lower")  # 직접 인정을 추천할 수 있는 과목이 가장 먼저
+    assert order(45, "same", 0) < order(70, "same", 1)  # 개념이 덜 겹쳐도 가까운 과목이 먼저
+    assert order(76, "same", 2) < order(90, "lower", 0)  # 직접 인정을 추천할 수 있는 과목이 가장 먼저
+    assert order(76, "same", 1) < order(95, "same", 2)

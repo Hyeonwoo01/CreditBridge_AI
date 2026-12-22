@@ -13,10 +13,9 @@
   --detail       과목마다 어떤 답을 했는지 표로 보여 준다
 
 --data 폴더 (강의계획서는 저작물이라 저장소에 넣지 않는다)
-  courses.json   대상 대학 과목 [{code, title, credits, department, level, description, syllabus}]
+  courses.json   대상 대학 과목 [{code, title, credits, department, level, description, syllabus}], 과목 코드 순.
+                 카탈로그 전체를 넣어도 된다 (강의계획서와 필수 개념은 후보가 된 과목만 정리한다)
   cases.json     출신 대학 과목과 공개된 결정 [{id, title, kind, accept, credits, text}]
-  departments.json  대상 대학의 모든 학과 이름 [이름]. 없으면 courses.json에 나온 학과만 쓴다
-                    (모두 적을수록 후보 학과를 고르는 조건이 실제와 같아진다)
   answers/       AI의 답. 다시 돌리면 남아 있는 답은 새로 묻지 않는다
 
 무엇을 어떻게 재는지와 한계는 backend/services/accuracy_comparison.py 맨 위 설명에 있다.
@@ -34,13 +33,13 @@ from backend.ai.llm_client import LLMClient
 from backend.config import Settings, get_settings
 from backend.errors import LLMError, LLMNotConfiguredError
 from backend.services import accuracy_comparison as accuracy
-from backend.services.accuracy_comparison import Case, Course, Item, Report, Score, System
+from backend.services.accuracy_comparison import Case, Catalog, Course, Item, Report, Score, System
 
 RESULTS = {"direct": "직접", "elective": "선택", "none": "불인정", "insufficient": "보류"}
 OURS = "CreditBridge"
 # 어림 비용에 쓰는 값: 과목마다 후보 수, 후보 하나의 기준 글 토큰, 답 하나의 출력(생각 포함) 토큰
-CANDIDATES, REFERENCE_TOKENS = 20, 600
-PREPARE_OUTPUT, PLAIN_OUTPUT, OURS_OUTPUT = 1000, 1500, 5000
+CANDIDATES, REFERENCE_TOKENS = 6, 600
+PREPARE_OUTPUT, PLAIN_OUTPUT, OURS_OUTPUT = 1000, 500, 7000
 
 
 @dataclass(frozen=True)
@@ -114,7 +113,7 @@ def render(report: Report, models: list[Model]) -> str:
     scores = report.scores
     direct = len(scores[0].found) if scores else 0
     ours = scores[-1]
-    hits = sum(i.filter_hit for i in report.items if i.case.kind == "direct")
+    asked = [i for i in report.items if i.case.kind == "direct"]
 
     def row(name: str, value: Any) -> str:
         return f"| {name} | " + " | ".join(str(value(s)) for s in scores) + " |"
@@ -154,8 +153,10 @@ def render(report: Report, models: list[Model]) -> str:
         lines.append(f"| {other.name} | {cells[0]} | {cells[1]} |")
     lines += [
         "",
-        f"{OURS}가 고른 학과에 정답 과목이 있었던 비율: {_rate(hits, direct)}. "
+        f"{OURS}가 과목명으로 고른 후보에 정답 과목이 있었던 비율: "
+        f"{_rate(sum(i.shortlisted for i in asked), direct)}. "
         f"빠진 과목은 {OURS}만 틀린 것으로 셌고, 다른 모델에는 정답 학과의 과목을 줬어요.",
+        f"교수 화면에 나가는 후보(최대 3개) 안에 정답 과목이 있었던 비율: {_rate(sum(ours.shown), direct)}",
     ]
     return "\n".join(lines)
 
@@ -178,12 +179,13 @@ def render_detail(report: Report) -> str:
 def _estimate(cases: list[Case], courses: list[Course], plain: list[Model], ours: Model) -> list[str]:
     """어림 비용. 한국어 강의계획서는 두 글자, 영어 강의계획서는 네 글자를 한 토큰으로 잡는다."""
     n, student = len(cases), sum(len(c.text) for c in cases) // 2
-    prepare = student + sum(len(c.syllabus) for c in courses) // 4 + len(courses) * REFERENCE_TOKENS
+    used = min(len(courses), n * CANDIDATES)  # 후보가 되어 정리할 대상 과목 (많아도 이만큼)
+    syllabi = sum(len(c.syllabus) for c in courses) // 4 * used // max(len(courses), 1)
     ask = student + n * CANDIDATES * REFERENCE_TOKENS
     return [
-        f"  자료 정리 ({ours.name}): 약 {ours.cost(prepare, (2 * len(courses) + n) * PREPARE_OUTPUT)}",
+        f"  대상 대학 자료 정리 ({ours.name}): 약 {ours.cost(syllabi, used * PREPARE_OUTPUT)}",
         *(f"  {m.name}: 약 {m.cost(ask, n * PLAIN_OUTPUT)}" for m in plain),
-        f"  {OURS} ({ours.name}): 약 {ours.cost(ask, n * OURS_OUTPUT)}",
+        f"  {OURS} ({ours.name}): 약 {ours.cost(3 * ask, n * (PREPARE_OUTPUT + OURS_OUTPUT))}",
     ]
 
 
@@ -204,13 +206,10 @@ def main(argv: list[str] | None = None) -> int:
     courses = [Course(**row) for row in json.loads((args.data / "courses.json").read_text(encoding="utf-8"))]
     cases = [Case(**row) for row in json.loads((args.data / "cases.json").read_text(encoding="utf-8"))]
     cases = cases[: args.limit] if args.limit else cases
-    listed = args.data / "departments.json"
-    departments = json.loads(listed.read_text(encoding="utf-8")) if listed.exists() else []
-    departments = sorted({*departments, *(c.department for c in courses)})
     direct = sum(c.kind == "direct" for c in cases)
     print(
         f"출신 대학 과목 {len(cases)}개 (특정 과목 인정 {direct}, 교류 학점만 {len(cases) - direct}), "
-        f"대상 대학 과목 {len(courses)}개, 학과 {len(departments)}개",
+        f"대상 대학 과목 {len(courses)}개, 학과 {len({c.department for c in courses})}개",
         file=sys.stderr,
     )
     if args.dry_run:
@@ -247,18 +246,11 @@ def main(argv: list[str] | None = None) -> int:
         return out
 
     try:
-        prepared = each(
-            "대상 대학 자료 정리",
-            list(enumerate(courses, 1)),
-            lambda job: accuracy.prepare_course(ours, store, args.institution, job[1], job[0]),
+        catalog = Catalog(ours, store, args.institution, courses)
+        asked: list[Item | None] = each(
+            "후보 고르기", cases, lambda case: accuracy.prepare_case(ours, store, catalog, case)
         )
-        refs = {r.code: r for r in prepared if r is not None}
-        asked = each(
-            "출신 대학 자료 정리",
-            cases,
-            lambda case: accuracy.prepare_case(ours, store, args.institution, case, courses, refs, departments),
-        )
-        items: list[Item] = [i for i in asked if i is not None]
+        items = [i for i in asked if i is not None]
         if len(items) < len(cases):
             print(f"비교할 후보 과목이 없거나 정리에 실패해 뺀 과목 {len(cases) - len(items)}개", file=sys.stderr)
         systems = [System(m.name, _client(m)) for m in args.plain] + [System(OURS, ours, ours=True)]

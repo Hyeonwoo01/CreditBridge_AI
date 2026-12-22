@@ -412,7 +412,7 @@ CreditBridge AI는 Python 3.12와 PostgreSQL 17을 기반으로, 계층마다 �
 | 캐시·메시지 브로커 | Redis | 7.x | Celery 브로커, 단기 캐시 | RabbitMQ |
 | 백그라운드 작업 | Celery (+ beat 스케줄러) | 5.x | 문서 추출, 후보 과목 비교·판정 추천, 기준 강의계획서 처리, 알림·비밀번호 재설정 메일, 매일 기한 알림 | FastAPI BackgroundTasks(긴 작업), RQ, 스레드 직접 생성 |
 | LLM | Anthropic Claude API(공식 anthropic SDK) 또는 OpenAI API(공식 openai SDK), `LLM_PROVIDER`로 선택 | SDK 최신 안정판 고정 | 구조화 추출, 후보 과목 비교·판정 추론, 스캔본 전사 | LangChain, LlamaIndex, 모델 ID 하드코딩 |
-| 임베딩 | MVP 미사용 (파일럿에서 sentence-transformers + BAAI/bge-m3 도입) | 파일럿 도입 시 1024차원 고정 | MVP는 학과로 후보 과목 20~30개를 거른 뒤 Claude가 직접 비교 | MVP 단계의 임베딩 모델·벡터 DB 도입 |
+| 임베딩 | MVP 미사용 (파일럿에서 sentence-transformers + BAAI/bge-m3 도입) | 파일럿 도입 시 1024차원 고정 | MVP는 AI가 과목명과 기준 강의계획서를 읽고 후보 과목을 고른 뒤 직접 비교 | MVP 단계의 임베딩 모델·벡터 DB 도입 |
 | PDF 처리 | PyMuPDF | 1.x | 텍스트 레이어 추출, 페이지 이미지 변환 | PyPDF2, pdfminer, Tesseract |
 | 웹 푸시 | pywebpush (+ 브라우저 표준 Push API·서비스 워커) | 2.x | FR-20 모바일 알림: VAPID 서명·내용 암호화 후 브라우저 푸시 서비스로 발송 (VAPID 키 설정 시) | Firebase SDK, OneSignal 등 외부 푸시 SaaS, 직접 구현한 암호화 |
 | 화면 | Jinja2 + HTMX + Tailwind CSS(standalone CLI) | Jinja2 3.x, HTMX 2.x, Tailwind 4.x | 서버 렌더링 화면, 부분 갱신, 모바일 대응 | React, Vue, Next.js, jQuery(MVP 단계) |
@@ -439,7 +439,7 @@ flowchart LR
   C -->|결과 저장| DB
 ```
 
-웹 앱은 화면 응답과 작업 등록만 맡고, 문서 추출부터 근거 검증까지의 AI 처리는 모두 Celery 워커가 수행한다. MVP는 학과 필터와 AI(Claude 또는 GPT) 비교로 후보 과목을 고르므로 임베딩 모델과 벡터 검색이 없다.
+웹 앱은 화면 응답과 작업 등록만 맡고, 문서 추출부터 근거 검증까지의 AI 처리는 모두 Celery 워커가 수행한다. MVP는 AI(Claude 또는 GPT)가 과목명과 기준 강의계획서를 읽고 후보 과목을 고르므로 임베딩 모델과 벡터 검색이 없다.
 
 ## 4. 데이터베이스 규칙
 
@@ -521,7 +521,7 @@ creditbridge/
 │   │   ├── llm_client.py   # LLM(Claude·GPT) 호출 단일 진입점
 │   │   ├── prompts/        # 프롬프트 템플릿 .md, 버전 관리
 │   │   ├── extraction.py   # 강의계획서 구조화 추출
-│   │   ├── candidates.py   # AI가 고른 학과로 후보 과목 선정
+│   │   ├── candidates.py   # AI가 후보 과목과 가까운 순서 선정
 │   │   ├── matching.py     # AI 비교로 매핑, 커버리지
 │   │   ├── evidence.py     # 근거 구절 원문 검증
 │   │   └── injection.py    # 문서 속 지시 문구 탐지
@@ -586,7 +586,7 @@ docs/API_Spec.md(API 명세: 엔드포인트·화면 버튼 대응·조회 API),
 - Alembic으로만 스키마 변경 (db/init.sql·db/data.sql은 scripts/export_db_sql.sh로 다시 만든다)
 - Celery 5 + Redis 7: 오래 걸리는 작업은 모두 Celery로
 - LLM은 Anthropic 공식 SDK(Claude) 또는 OpenAI 공식 SDK(GPT)만 사용 (Settings.llm_provider로 선택), LangChain/LlamaIndex 금지
-- 임베딩·벡터 검색은 MVP에서 쓰지 않음 (후보 과목은 학과 필터 후 AI(Claude 또는 GPT)가 직접 비교)
+- 임베딩·벡터 검색은 MVP에서 쓰지 않음 (후보 과목은 AI(Claude 또는 GPT)가 과목명과 기준 강의계획서를 읽고 고른 뒤 직접 비교)
 - PDF: PyMuPDF만 사용
 - 웹 푸시: pywebpush만 사용 (서버 발송은 backend/services/push.py 한 곳, 무거운 의존성이라 보낼 때만 import)
 - 화면: Jinja2 + HTMX + Tailwind, React/Vue 금지
@@ -602,7 +602,7 @@ docs/API_Spec.md(API 명세: 엔드포인트·화면 버튼 대응·조회 API),
 - 프롬프트는 backend/ai/prompts/*.md 파일로 관리 (첫 줄 `<!-- version: ... -->`, 바꾸면 버전을 올린다)
 - 환경변수는 backend/config.py의 Settings로만 읽기
 - 모델 ID는 Settings.claude_model·openai_model 사용, 하드코딩 금지
-- 후보 과목 선정은 backend/ai/candidates.py(AI가 대상 대학 학과 목록에서 최대 3개 학과를 고르고 그 학과의 과목 최대 30개, 고르지 못하면 분야 이름으로 맞춤), 개념 비교는 backend/ai/matching.py
+- 후보 과목 선정은 backend/ai/candidates.py(AI가 과목명 목록에서 최대 12개를 고르고, 그 기준 강의계획서를 읽어 가까운 순서로 최대 3개. 과목이 800개를 넘으면 학과부터 최대 6개로 좁히고, AI가 고르지 못하면 분야 이름으로 맞춤), 개념 비교는 backend/ai/matching.py
 - 추천 등급·신뢰도 규칙은 backend/services/scoring.py 한 곳. 규칙을 바꾸면 RULES_VERSION을 올린다 (같은 입력 결과 재사용 키에 포함)
 
 ## 반드시 지킬 것
@@ -771,7 +771,7 @@ CreditBridge AI는 하위 기능 28개로 구성되며, P1 필수 14개만으로
 | --- | --- | --- | --- | --- | --- |
 | FR-01 | PDF, JPG·PNG. 파일당 20MB, 성적표 1건과 강의계획서 최대 30건 | 형식 판별, 스캔본 OCR, 언어 감지 | 텍스트화된 문서와 인식 품질 점수 | 암호화·빈 파일·지원 불가 형식(DOCX 등)은 사유와 함께 거부 | 한국어 스캔본 주차 주제 인식 정확도 95% 이상 |
 | FR-03 | FR-01 텍스트 | LLM 기반 필드 추출, 주차 단위 분할 | 6개 필드 JSON, 필드별 원문 위치 | 필드 미기재 시 기재 없음 처리 | 6개 필드 추출 F1 0.90 이상 |
-| FR-05 | FR-03 결과, 대상 대학·전공 | AI가 대상 대학의 학과 목록에서 고른 학과로 후보 과목을 먼저 거른 뒤(최대 30개) AI(Claude 또는 GPT)가 개념 단위로 직접 비교해 대상 과목 기준 커버리지 계산. 임베딩 검색은 파일럿 이후 | 후보 과목 상위 3개, 개념별 커버리지(%) | 최고 커버리지가 기준 미만이면 대응 과목 없음 표시 | 골든셋 기준 1순위 후보 적중률 85% 이상 |
+| FR-05 | FR-03 결과, 대상 대학·전공 | AI(Claude 또는 GPT)가 과목명 목록에서 후보를 추리고(최대 12개, 과목이 800개를 넘으면 학과부터 최대 6개) 기준 강의계획서를 읽어 가까운 순서로 3개를 정한 뒤, 이 3개를 개념 단위로 비교해 대상 과목 기준 커버리지 계산. 임베딩 검색은 파일럿 이후 | 후보 과목 상위 3개, 개념별 커버리지(%) | 최고 커버리지가 기준 미만이면 대응 과목 없음 표시 | 골든셋 기준 1순위 후보 적중률 85% 이상 |
 | FR-06 | FR-05 매핑 결과 | 개념별로 양쪽 원문에서 근거 구절 선택 | 좌우 병치 하이라이트 화면 | 원문 문자열 검증에 실패한 구절은 출력 차단 | 근거 환각 0건 |
 | FR-07 | FR-05, FR-06 결과 | 판정 분류와 신뢰도 산정 | 3단계 추천, 신뢰도(상·중·하) | 신뢰도 하이면 정보 부족 경로(FR-08)로 전환 | 오인정률 3% 이하, 같은 문서(내용 해시) 재요청 시 저장된 결과 반환 |
 | FR-08 | FR-03 결과의 누락·부실 필드 | 대상 과목 필수 개념 대비 근거 부족 개념 산출 | 부족 개념 목록, 필요 자료(주차별 계획, 교재 목차 등) | 보완 자료 재업로드 시 재분석하고 이전 결과 보존 | 부실형 문서에서 임의 추천 출력 0건 |

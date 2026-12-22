@@ -198,7 +198,7 @@ def load_cases(session: Session, institution: Institution, limit: int) -> list[C
         final = last.get(syllabus.id)
         if final is not None and len((final.course_snapshot or {}).get("sources") or []) > 1:
             final = None  # 여러 과목을 합쳐 인정한 판정은 이 과목 하나의 정답이 아니다
-        refs = analysis.references(session, institution.id, extraction, analysis.saved_departments(syllabus))
+        refs = analysis.compared_references(session, evaluation, institution.id)
         seen.add(syllabus.content_hash)
         past = (final.ai_recommendation_snapshot or {}) if final else {}
         cases.append(

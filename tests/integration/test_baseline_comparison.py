@@ -201,7 +201,7 @@ def test_script_reports_without_writing_or_leaking(
     assert compare_baseline.main(["--institution", MSU, "--repeat", "2", "--detail"]) == 0
     printed = capsys.readouterr().out
     assert f"#{ev.id} 그냥 LLM 2번: “{FABRICATED_QUOTE}”" in printed and "원문에 없는 낱말:" in printed
-    assert f"| #{ev.id} | 직접 인정 | 직접 인정 (evaluation-v4) | 직접 인정 2번 |" in printed
+    assert f"| #{ev.id} | 직접 인정 | 직접 인정 (evaluation-v5) | 직접 인정 2번 |" in printed
     assert "다시 넣어도 같은 등급이 나오는가" in printed and "jiwon" not in printed
     assert counts() == before
 

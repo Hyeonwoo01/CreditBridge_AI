@@ -40,7 +40,7 @@ def judgment(items: list[ReviewItemFinding]) -> CandidateJudgment:
 
 def test_prompt_lists_findable_items_of_the_candidate_field() -> None:
     prompt, version = matching.build_prompt("MSU", [REF], 3, STUDENT)
-    assert version == load_prompt("evaluation").version == "evaluation-v4"
+    assert version == load_prompt("evaluation").version == "evaluation-v5"
     header = json.loads(prompt.split("<candidate>\n", 1)[1].split("\n", 1)[0])
     keys = [i["key"] for i in header["review_items"]]
     assert "proofs" in keys and "prerequisites" in keys  # 수학 분야 항목

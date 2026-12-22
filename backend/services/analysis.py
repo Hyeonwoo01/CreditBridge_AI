@@ -1,4 +1,4 @@
-"""AI 분석 파이프라인: 문서 추출 → 구조화 → 후보 학과·과목 선정 → AI(Claude·GPT) 개념별 비교 → 근거 검증 → 추천.
+"""AI 분석 파이프라인: 문서 추출 → 구조화 → 후보 과목 고르기 → AI(Claude·GPT) 개념별 비교 → 근거 검증 → 추천.
 
 Celery 작업(backend/workers/tasks.py)이 호출한다. 웹 요청 안에서 직접 부르지 않는다.
 같은 원본(content_hash)은 이미 추출한 결과를, 같은 비교 입력은 이미 낸 판정을 재사용해 LLM을 다시 부르지 않는다.
@@ -6,13 +6,13 @@ Celery 작업(backend/workers/tasks.py)이 호출한다. 웹 요청 안에서 �
 
 import hashlib
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
 from sqlalchemy.orm import Session
 
-from backend.ai import candidates as candidate_filter
-from backend.ai import evidence, injection, matching
+from backend.ai import candidates, evidence, injection, matching
 from backend.ai.extraction import build_chunks, extract_syllabus
 from backend.ai.llm_client import LLMClient
 from backend.ai.prompts_loader import load_prompt
@@ -300,45 +300,56 @@ def add_supplement(
 
 
 def _comparable_courses(session: Session, institution_id: int) -> list[Course]:
-    """기준 강의계획서가 있어 개념을 비교할 수 있는 과목. 없는 과목이 후보 자리(최대 30개)를 차지하지 않게 먼저 뺀다."""
+    """기준 강의계획서가 있어 개념을 비교할 수 있는 과목. 없는 과목이 후보 자리를 차지하지 않게 먼저 뺀다."""
     return [c for c in catalog_repo.courses_of(session, institution_id) if c.reference_syllabus_id is not None]
 
 
-def saved_departments(syllabus: Syllabus) -> list[str]:
-    """분석할 때 AI가 고른 후보 학과. 이전 분석이나 AI가 고르지 못한 분석은 빈 목록."""
-    return list(((syllabus.extracted_json or {}).get(syllabus_repo.DEPARTMENTS) or {}).get("names", []))
+def _once(session: Session, student: Syllabus, llm: LLMClient) -> candidates.Once:
+    """후보를 고르는 물음의 답을 추출 결과와 함께 남겨, 같은 문서에 같은 물음이면 누가 올려도 다시 묻지 않게 한다.
+
+    AI가 실패하면 빈 목록을 돌려주고(앞 단계의 순서나 분야 이름으로 이어 간다) 남기지 않아 다음 분석에서 다시 묻는다."""
+
+    def once(step: str, prompt: str, ask: Callable[[], list[str]]) -> list[str]:
+        key = hashlib.sha256(f"{llm.model}\n{prompt}".encode()).hexdigest()
+        picked = syllabus_repo.saved_choice(session, student.content_hash, step, key)
+        if picked is None:
+            try:
+                picked = ask()
+            except LLMError as exc:
+                logger.warning(
+                    "candidate choice failed",
+                    extra={"syllabus_id": student.id, "step": step, "error": type(exc).__name__},
+                )
+                return []
+        stored = student.extracted_json or {}
+        choices = {**stored.get(syllabus_repo.CHOICES, {}), step: {"key": key, "picked": picked}}
+        student.extracted_json = {**stored, syllabus_repo.CHOICES: choices}
+        return picked
+
+    return once
 
 
-def _choose_departments(
+def _nearest_references(
     session: Session, student: Syllabus, target: Institution, extraction: SyllabusExtraction, llm: LLMClient
-) -> list[str]:
-    """후보를 찾을 학과를 AI가 대상 대학의 학과 목록(비교할 과목이 있는 학과)에서 고른다.
-
-    고른 결과는 추출 결과와 함께 남겨, 같은 문서와 같은 학과 목록이면 누가 올려도 다시 묻지 않는다.
-    AI가 실패하면 빈 목록을 돌려주고(분야 이름으로 맞춤) 남기지 않아 다음 분석에서 다시 묻는다."""
-    names = sorted({c.department_name for c in _comparable_courses(session, target.id)})
-    if not names:
-        return []
-    prompt = candidate_filter.department_prompt(target.name, names, extraction)
-    key = hashlib.sha256(f"{llm.model}\n{prompt}".encode()).hexdigest()
-    picked = syllabus_repo.chosen_departments(session, student.content_hash, key)
-    if picked is None:
-        try:
-            picked = candidate_filter.choose_departments(llm, prompt, names)
-        except LLMError as exc:
-            logger.warning("department choice failed", extra={"syllabus_id": student.id, "error": type(exc).__name__})
-            return []
-    choice = {"key": key, "names": picked}
-    student.extracted_json = {**(student.extracted_json or {}), syllabus_repo.DEPARTMENTS: choice}
-    return picked
-
-
-def references(
-    session: Session, target_institution_id: int, extraction: SyllabusExtraction, departments: list[str]
 ) -> list[matching.Reference]:
-    """후보 학과(없으면 분야 이름이 맞는 학과)의 과목과 각 과목의 기준 강의계획서·필수 개념."""
-    comparable = _comparable_courses(session, target_institution_id)
-    courses = candidate_filter.select(comparable, extraction.disciplines, departments)
+    """개념을 비교할 과목 (최대 3개, 가까운 순)."""
+    once = _once(session, student, llm)
+    courses = candidates.shortlist(llm, target.name, _comparable_courses(session, target.id), extraction, once)
+    refs = references(session, courses)
+    return candidates.nearest(llm, target.name, refs, student.credits, student.raw_text, once)
+
+
+def compared_references(
+    session: Session, evaluation: CourseEvaluation, institution_id: int
+) -> list[matching.Reference]:
+    """이 분석이 비교해 화면에 보여 준 후보 과목과 지금의 기준 강의계획서."""
+    shown = [c["course_code"] for c in (evaluation.coverage_json or {}).get("candidates", [])]
+    by_code = {c.code: c for c in _comparable_courses(session, institution_id)}
+    return references(session, [by_code[code] for code in shown if code in by_code])
+
+
+def references(session: Session, courses: list[Course]) -> list[matching.Reference]:
+    """과목마다 기준 강의계획서와 필수 개념."""
     concepts = syllabus_repo.reference_concepts(session, [c.id for c in courses])
     refs = []
     for course in courses:
@@ -373,7 +384,7 @@ def _input_hash(prompt_version: str, model: str, prompt: str) -> str:
 class Judged:
     """AI 비교 출력에 근거 검증과 추천 규칙(services/scoring.py)을 적용한 결과 (DB에 저장하기 전)."""
 
-    scored: list[tuple[scoring.Score, CandidateResult]]  # 점수 높은 후보부터
+    scored: list[tuple[scoring.Score, CandidateResult]]  # 순위가 높은 후보부터 (scoring.rank)
     spans: list[matching.VerifiedSpan]
     counts: evidence.QuoteCounts
     recommendation: str
@@ -388,7 +399,8 @@ def judge(
     syllabus_id: int,
     extraction: SyllabusExtraction,
 ) -> Judged:
-    """AI 출력 → 후보 점수와 추천. 분석(evaluate_syllabus)과 비교 실험(baseline_comparison)이 같은 규칙을 쓴다."""
+    """AI 출력 → 후보 점수와 추천. 분석(evaluate_syllabus)과 비교 실험(baseline_comparison)이 같은 규칙을 쓴다.
+    refs는 가까운 과목부터(ai/candidates.nearest). 이 순서가 후보 순위가 된다."""
     sparse = scoring.is_sparse(len(extraction.weekly_topics), len(extraction.learning_outcomes))
     refs_by_code = {r.code.lower(): r for r in refs}
     non_teaching = evidence.non_teaching_regions(
@@ -397,7 +409,7 @@ def judge(
     counts = evidence.QuoteCounts()
     spans: list[matching.VerifiedSpan] = []
     scored: list[tuple[scoring.Score, CandidateResult]] = []
-    for judgment in output.candidates[:3]:
+    for judgment in output.candidates[: candidates.MAX_COMPARED]:
         ref = refs_by_code.get(judgment.course_code.strip().lower())
         if ref is None:
             continue
@@ -424,7 +436,8 @@ def judge(
             review_items=matching.review_item_results(judgment, ref, student_text),
         )
         scored.append((score, result))
-    scored.sort(key=lambda pair: scoring.rank(pair[0]), reverse=True)
+    nearness = {ref.code: i for i, ref in enumerate(refs)}
+    scored.sort(key=lambda pair: scoring.rank(pair[0], nearness[pair[1].course_code]))
 
     if scored:
         best_score, best = scored[0]
@@ -469,8 +482,7 @@ def evaluate_syllabus(session: Session, syllabus_id: int, *, llm: LLMClient) -> 
         evaluation_repo.carry_assignment(session, before.id, evaluation.id)
     session.commit()
 
-    departments = _choose_departments(session, student, request.target_institution, extraction, llm)
-    refs = references(session, request.target_institution_id, extraction, departments)
+    refs = _nearest_references(session, student, request.target_institution, extraction, llm)
     prompt, prompt_version = matching.build_prompt(
         request.target_institution.name, refs, student.credits, student.raw_text
     )
