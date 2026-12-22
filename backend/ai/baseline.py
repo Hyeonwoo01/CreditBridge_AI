@@ -8,11 +8,17 @@ from backend.ai.prompts_loader import load_prompt
 from backend.schemas.baseline import BaselineOutput
 
 
-def build_prompt(target_institution: str, references: list[Reference], credits: float | None, student_text: str) -> str:
+def build_prompt(
+    target_institution: str,
+    references: list[Reference],
+    credits: float | None,
+    student_text: str,
+    prompt: str = "baseline",
+) -> str:
     catalog = "\n".join(
         f"<course>\n{r.code} {r.title} ({r.credits:g} credits)\n{r.text}\n</course>" for r in references
     )
-    return load_prompt("baseline").render(
+    return load_prompt(prompt).render(
         target_institution=target_institution,
         catalog=catalog,
         credits=f"{credits:g}" if credits is not None else "not stated",
