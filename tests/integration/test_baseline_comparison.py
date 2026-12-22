@@ -59,21 +59,42 @@ def case_of(db: Session, syllabus_id: int) -> comparison.Case:
     return next(c for c in load(db) if c.syllabus_id == syllabus_id)
 
 
-def test_fabricated_quotes_reach_the_screen_only_without_verification(client: TestClient, seeded: Session) -> None:
+def test_mismatched_quotes_are_split_into_invented_and_stitched() -> None:
+    """글자가 안 맞는다고 모두 환각으로 세지 않는다: 낱말이 모두 원문에 있으면 이어 붙인 인용이다."""
+    text = (
+        "Week 1 | Introduction to operations | Ch. 1\nWeek 2 | Process analysis | Ch. 2\n"
+        "Students learn \ufb01nancial modeling and work-\nflow design.\n3주차: 미분과 적분\n"
+    )
+    stitched = [
+        "Week 2 Process analysis Ch. 2",  # 표 기호를 뺌
+        "Introduction to operations, Process analysis",  # 떨어진 줄을 이어 붙임
+        "Students learn financial modeling",  # 합자
+        "workflow design",  # 줄 끝 하이픈
+    ]
+    invented = ["Students explore financial models", "Week 9: Supply chain risk", "미분방정식의 응용"]
+    tally = comparison.QuoteTally()
+    mismatched = tally.add(text, ["Process analysis", "미분과 적분", *stitched, *invented], [])
+    assert mismatched == [*stitched, *invented]
+    assert (tally.total, tally.stitched, tally.invented, tally.non_teaching) == (9, 4, 3, 0)
+    assert tally.runs_with_invented == 1
+    assert comparison.missing_words(text, "Students explore financial models") == ["explore", "models"]
+
+
+def test_mismatched_quotes_reach_the_screen_only_without_verification(client: TestClient, seeded: Session) -> None:
     ev, _, _ = professor_for(client, seeded, "calculus.txt")
     case = case_of(seeded, ev.syllabus_id)
     assert REAL_QUOTE in case.text and case.label is None
-    llm = ComparisonLLM(plain(quotes=[REAL_QUOTE, FABRICATED_QUOTE, "", "The course proves every theorem"]))
+    llm = ComparisonLLM(plain(quotes=[REAL_QUOTE, FABRICATED_QUOTE, "", "The course explores every theorem"]))
     out = comparison.run(llm, [case])
 
     # 그냥 LLM: 낸 인용이 그대로 화면에 나간다 (빈 인용은 세지 않음)
     assert out.baseline.raw == out.baseline.shown
-    assert out.baseline.shown.total == 3 and out.baseline.shown.fabricated == 2
-    assert out.baseline.shown.cases_with_fabricated == 1
+    assert out.baseline.shown.total == 3 and out.baseline.shown.invented == 2
+    assert out.baseline.shown.runs_with_invented == 1
     # 우리 분석: AI는 지어낸 인용을 냈지만 화면에는 원문과 맞는 것만 나간다
-    assert out.pipeline.raw.fabricated >= 1 and out.pipeline.raw.cases_with_fabricated == 1
-    assert out.pipeline.shown.total > 0
-    assert out.pipeline.shown.fabricated == out.pipeline.shown.non_teaching == 0
+    assert out.pipeline.raw.invented >= 1 and out.pipeline.raw.runs_with_invented == 1
+    shown = out.pipeline.shown
+    assert shown.total > 0 and shown.invented == shown.stitched == shown.non_teaching == 0
     assert out.baseline.labeled == out.pipeline.labeled == 0  # 판정 전이면 판단은 비교하지 않는다
     assert out.baseline.input_tokens == 100 and out.pipeline.input_tokens > 0
 
@@ -119,7 +140,29 @@ def test_failed_calls_drop_the_case_from_both_sides(client: TestClient, seeded: 
     llm = ComparisonLLM(plain(quotes=[FABRICATED_QUOTE]))
     llm.fail_with = LLMError("Claude API error: RateLimitError")
     out = comparison.run(llm, [case_of(seeded, ev.syllabus_id)])
-    assert out.failed == 1 and out.cases == 0 and out.baseline.shown.total == 0
+    assert out.failed == 1 and out.runs == 0 and out.baseline.shown.total == 0
+    assert out.details[0].baseline == out.details[0].pipeline == []
+
+
+def test_repeats_count_runs_and_show_changed_grades(client: TestClient, seeded: Session) -> None:
+    ev, _, token = professor_for(client, seeded, "calculus.txt")
+    reject(client, ev, token)
+    grades = iter(["direct", "none", "none"])
+
+    class Wavering(ComparisonLLM):
+        def parse(self, prompt: str, output_model: type[BaseModel], **kwargs: Any) -> LLMResult[Any]:  # type: ignore[override]
+            if output_model is BaselineOutput:
+                self.answer = plain(next(grades), "", [FABRICATED_QUOTE])
+            return super().parse(prompt, output_model, **kwargs)
+
+    out = comparison.run(Wavering(plain()), [case_of(seeded, ev.syllabus_id)], workers=1, repeat=3)
+    assert out.runs == 3 and out.labeled_courses == 1 and out.approved_as_is == 0
+    assert (out.baseline.labeled, out.baseline.agreed, out.baseline.over) == (3, 2, 1)
+    assert out.details[0].baseline == ["direct", "none", "none"]
+    assert out.changed("baseline") == (1, 1) and out.changed("pipeline") == (0, 1)
+    assert out.details[0].mismatched["baseline", FABRICATED_QUOTE] == 3
+    # 교수(불인정)와 다르게 추천한 까닭을 볼 수 있게 1순위 후보의 개념별 결과를 남긴다
+    assert out.details[0].disagreed is not None and out.details[0].disagreed.course_code == "MATH 1151"
 
 
 def test_script_reports_without_writing_or_leaking(
@@ -146,10 +189,19 @@ def test_script_reports_without_writing_or_leaking(
 
     assert compare_baseline.main(["--institution", MSU]) == 0
     printed = capsys.readouterr().out
-    assert "화면에 나가는 인용 중 원문에 없는 것" in printed and "유리하게 나올 수 있어요" in printed
+    assert "지어내거나 바꿔 쓴 것" in printed and "판단이 더 정확하다는 근거로 쓸 수 없어요" in printed
+    assert "과목별 결과" not in printed and "다시 넣어도" not in printed
     assert counts() == before
     for secret in ("jiwon", "MATH 101", REAL_QUOTE, FABRICATED_QUOTE):
         assert secret not in printed
+
+    # --detail에는 원문과 맞지 않은 인용이 까닭과 함께 나온다 (학생 정보는 여전히 없음)
+    assert compare_baseline.main(["--institution", MSU, "--repeat", "2", "--detail"]) == 0
+    printed = capsys.readouterr().out
+    assert f"#{ev.id} 그냥 LLM 2번: “{FABRICATED_QUOTE}”" in printed and "원문에 없는 낱말:" in printed
+    assert f"| #{ev.id} | 직접 인정 | 직접 인정 (evaluation-v4) | 직접 인정 2번 |" in printed
+    assert "다시 넣어도 같은 등급이 나오는가" in printed and "jiwon" not in printed
+    assert counts() == before
 
     assert compare_baseline.main(["--institution", "없는 대학"]) == 1
     monkeypatch.setattr(get_settings(), "demo_mode", True)
