@@ -419,7 +419,7 @@ CreditBridge AI는 Python 3.12와 PostgreSQL 17을 기반으로, 계층마다 �
 | 인증·보안 | Starlette SessionMiddleware + argon2-cffi + itsdangerous | 최신 안정판 | 서명 쿠키 세션, 비밀번호 해시, 비밀번호 재설정 링크 서명(서버에 토큰 저장 안 함) | 자체 JWT 구현, passlib, 평문 저장 |
 | 파일 저장 | S3 호환 객체 스토리지 + boto3 | 개발 SeaweedFS(S3 호환, docker compose), 운영 AWS S3 | 원본 성적표·강의계획서·보완 자료·이의 신청 근거 자료 암호화 저장 | DB BLOB 저장, 서버 로컬 디스크 |
 | 메일 | Python 표준 smtplib (Celery 작업) | 표준 라이브러리 | 알림 메일, 계정 설정·비밀번호 재설정 링크 (SMTP_HOST를 설정했을 때만) | 외부 메일 SDK 추가 |
-| 테스트 | pytest + pytest-cov | 8.x | 단위·통합 테스트, 골든셋 평가 | unittest 스타일 클래스 |
+| 테스트 | pytest + pytest-cov | 9.x | 단위·통합 테스트, 골든셋 평가 | unittest 스타일 클래스 |
 | 린트·포맷 | Ruff | 최신 안정판 | 린트와 포맷 단일 도구 | Black, Flake8, isort 조합 |
 | 타입 검사 | mypy | 최신 안정판 | backend 디렉터리 일반 모드 검사(backend/workers 제외, MVP 기준) | 타입 힌트 없는 함수 |
 | 실행 환경 | Docker + Docker Compose v2 | docker compose 명령 | 로컬 인프라(PostgreSQL, Redis, S3 호환 저장소)와 배포 이미지 | docker-compose v1 명령 |
