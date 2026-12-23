@@ -68,7 +68,7 @@ CreditBridge AI는 서버가 화면을 그려 보내는 앱이다 (FastAPI + Jin
 
 | # | 메서드 | 경로 | 역할 | 입력 | 응답 | 화면 | FR |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| S1 | GET | `/student` | 학생 | – | HTML / 303→S2(계정 성적표가 없으면) | P02 | FR-15·21 |
+| S1 | GET | `/student` | 학생 | – | HTML / 303→S2(계정 성적표가 없으면). 강의계획서를 분석하는 동안 화면이 4초마다 부르면(`HX-Request`) 204, 끝났으면 204 + `HX-Refresh: true` | P02 | FR-15·21 |
 | S2 | GET | `/student/transcript` | 학생 | – | HTML (계정 성적표 상태·과목 줄·인정 최저 성적 미달 표시). 성적표를 읽는 동안 P02·P26이 4초마다 부르면(`HX-Request`) 204, 끝났으면 204 + `HX-Refresh: true` | P26 | FR-02 |
 | S2-1 | POST | `/student/requests/{id}/delete` | 학생(본인) | `csrf_token` | 303→`/student` / 303→S3 + 빨강 플래시(서류가 있거나 제출한 요청) | P02·P03 | FR-15 |
 | S3 | GET | `/student/requests/{id}` | 학생(본인) | `show`(all·approved·supplement·review), `tuition`, `degree` | HTML. 분석하는 동안 화면이 4초마다 부르면(`HX-Request`) 과목 목록 조각, 모두 끝났으면 204 + `HX-Refresh: true` | P03 | FR-01·02·15·21 |
@@ -91,10 +91,10 @@ CreditBridge AI는 서버가 화면을 그려 보내는 앱이다 (FastAPI + Jin
 
 | # | 메서드 | 경로 | 역할 | 입력 | 응답 | 화면 | FR |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| R1 | GET | `/review` | 심사관 | `tab`(all·high·low·insufficient·conflict), `department`, `sort`(submitted·coverage·department), `q`(≤100), `page` | HTML | P05 | FR-11·17 |
+| R1 | GET | `/review` | 심사관 | `tab`(all·high·low·insufficient·conflict), `department`, `sort`(submitted·coverage·department), `q`(≤100), `page` | HTML. 다시 분석하는 과목이 있는 동안 화면이 4초마다 부르면(`HX-Request`) 204, 끝났으면 204 + `HX-Refresh: true` | P05 | FR-11·17 |
 | R2 | POST | `/review/assign` | 심사관 | `evaluation_ids[]`, `tab`, `csrf_token` | 303→R1 (이미 교수가 있는 건은 건너뜀) | P05 | FR-18 |
 | R3 | GET | `/review/export.csv` | 심사관 | – | 파일(CSV) | P05·P10 | FR-24 |
-| R4 | GET | `/review/evaluations/{id}` | 심사관(소속 기관) | – | HTML | P06 | FR-05~11·22·25 |
+| R4 | GET | `/review/evaluations/{id}` | 심사관(소속 기관) | – | HTML / 303→R4(판정하지 않은 이전 분석이면 최신 결과로). 다시 분석하는 동안 화면이 4초마다 부르면(`HX-Request`) 204, 끝났으면 204 + `HX-Refresh: true` | P06 | FR-05~11·22·25 |
 | R14 | POST | `/review/evaluations/{id}/assign` | 심사관(소속 기관, 판정 전) | `reviewer_id`, `case_token`, `csrf_token` | 303→R4 + 플래시 (같은 교수면 거절, 바꾸면 이전 교수에게 알림, 화면을 연 뒤 바뀌었으면 저장 안 함) | P06 | FR-18 |
 | R5 | POST | `/review/evaluations/{id}/materials` | 심사관 | `items[]`, `note`, `case_token`, `csrf_token` | 303→R4 | P06 | FR-22 |
 | R13 | POST | `/review/evaluations/{id}/supplement` | 심사관(소속 기관, 판정 전·최신 분석) | `file`(PDF·JPG·PNG), `csrf_token` | 303→R1 (재분석은 작업 큐) / 오류는 303→R4`#supplement` | P06 | FR-22, 권한 매트릭스 문서 업로드 |
@@ -111,9 +111,9 @@ CreditBridge AI는 서버가 화면을 그려 보내는 앱이다 (FastAPI + Jin
 
 | # | 메서드 | 경로 | 역할 | 입력 | 응답 | 화면 | FR |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| F1 | GET | `/professor` | 교수 | – | HTML | P11 | FR-18·19 |
+| F1 | GET | `/professor` | 교수 | – | HTML. 다시 분석하는 과목이 있는 동안 화면이 4초마다 부르면(`HX-Request`) 204, 끝났으면 204 + `HX-Refresh: true` | P11 | FR-18·19 |
 | F2 | POST | `/professor/away` | 교수 | `days`(0=복귀), `delegate_id`, `csrf_token` | 303→F1 | P11 | FR-19 |
-| F3 | GET | `/professor/evaluations/{id}` | 교수(배정·판정 건) | – | HTML | P12 | FR-05~11·16·20·25 |
+| F3 | GET | `/professor/evaluations/{id}` | 교수(배정 건과 그 과목의 이전 분석·판정 건) | – | HTML / 303→F3(판정하지 않은 이전 분석이면 최신 결과로). 다시 분석하는 동안 화면이 4초마다 부르면(`HX-Request`) 204, 끝났으면 204 + `HX-Refresh: true` | P12 | FR-05~11·16·20·25 |
 | F4 | POST | `/professor/evaluations/{id}/decision` | 교수(배정 건) | `action`(approve·modify·reject), `result`, `target_course_id`, `reason_codes[]`, `reason_memo`, `acknowledge_conflict`, `accepted_credits`(인정 학점·대상 대학 단위, 비우면 승인된 환산 규칙으로 계산 — 환산할 수 없으면 인정 판정은 필수), `combined_syllabus_ids[]`(합쳐 하나로 인정할 같은 학생의 다른 출신 과목, N:1), `case_token`(화면을 열 때의 상태 토큰), `checklist[]`·`missing_evidence[]`(분야별 확인 항목 키, 선택), `requirement_id`(넣을 졸업 요건 — 학생 졸업 프로그램의 요건, 비우면 과목 목록 기준 자동, 다른 프로그램 요건이면 422), `csrf_token` | 303→F1 / 409(경보 확인 필요·화면을 연 뒤 다른 사람이 바꿈)·422(지금 상태에서 판정 불가: 이전 분석·판정 완료 등, 이의 신청 재판정을 원 판정 교수가 하려 함) HTML | P12 | FR-09·10·11 |
 | F5 | POST | `/professor/evaluations/{id}/materials` | 교수(배정 건) | `items[]`, `note`, `case_token`, `csrf_token` | 303→F3 | P12 | FR-22 |
 | F6 | POST | `/professor/evaluations/{id}/evidence/{span_id}` | 교수(배정·판정 건) | `verdict`(correct·wrong), `csrf_token`(또는 `X-CSRF-Token` 헤더) | HTMX면 버튼 조각 HTML, 아니면 303→F3 / 404(다른 분석의 구절·알 수 없는 값) | P12 | FR-06 (AI 근거 정확도) |

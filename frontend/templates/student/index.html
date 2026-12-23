@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "partials/macros.html" import time %}
+{% from "partials/macros.html" import time, waiting %}
 {% block nav %}{% include "student/_nav.html" %}{% endblock %}
 {% block content %}
 <header class="grid gap-2">
@@ -37,9 +37,12 @@
 {% endif %}
 
 {% if home.transcript and home.transcript.status == 'processing' %}
-<p class="mt-4 flex items-center gap-3 rounded-md bg-parchment p-4 text-sm text-ink-80" role="status" hx-get="/student/transcript" hx-trigger="every 4s" hx-swap="none"><span class="size-4 animate-spin rounded-full border-2 border-primary/20 border-t-primary"></span>{{ _("성적표를 읽고 있어요. 다 읽으면 성적이 C 이상인 과목이 아래에 자동으로 나와요.") }}</p>
+{{ waiting("/student/transcript", _("성적표를 읽고 있어요. 다 읽으면 성적이 C 이상인 과목이 아래에 자동으로 나와요.")) }}
 {% elif home.transcript and home.transcript.status == 'failed' %}
 <p class="mt-4 rounded-md bg-pearl p-4 text-sm text-reject" role="alert">{{ home.transcript.error_message | t }} <a href="/student/transcript" class="underline">{{ _("성적표 다시 올리기") }}</a></p>
+{% endif %}
+{% if home.analyzing %}
+{{ waiting("/student", _("AI가 강의계획서 {n}개를 분석하고 있어요. 모두 끝나면 이 화면이 자동으로 바뀌어요.", n=home.analyzing)) }}
 {% endif %}
 
 {% if home.total %}
@@ -166,7 +169,7 @@
     {% endif %}
     {% if rd.percent is not none %}
     <div class="grid gap-1.5">
-      <div class="flex flex-wrap justify-between gap-2 text-sm"><span>{{ _("서류 준비") }} <strong class="tabular-nums">{{ rd.percent }}%</strong></span>{% if rd.missing %}<span class="text-elective">{{ _("채워야 할 서류 {missing}건", missing=(rd.missing)) }}</span>{% else %}<span class="text-muted">{{ _("제출할 준비가 됐어요") }}</span>{% endif %}</div>
+      <div class="flex flex-wrap justify-between gap-2 text-sm"><span>{{ _("서류 준비") }} <strong class="tabular-nums">{{ rd.percent }}%</strong></span>{% if rd.missing %}<span class="text-elective">{{ _("채워야 할 서류 {missing}건", missing=(rd.missing)) }}</span>{% elif rd.analyzing %}<span class="text-muted">{{ _("AI 분석 중") }}</span>{% else %}<span class="text-muted">{{ _("제출할 준비가 됐어요") }}</span>{% endif %}</div>
       <span class="meter block" role="progressbar" aria-label="{{ _('서류 준비율') }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ rd.percent }}"><span style="width: {{ rd.percent }}%"></span></span>
     </div>
     {% endif %}

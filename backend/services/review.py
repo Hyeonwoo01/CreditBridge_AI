@@ -60,6 +60,7 @@ class QueueView:
     total: int  # 필터 적용 후 전체 건수
     page: int
     pages: int
+    analyzing: int  # 보완 자료로 다시 분석하고 있는 과목 수 (0이 될 때까지 화면이 기다린다)
 
 
 def tab_of(evaluation: CourseEvaluation) -> str:
@@ -89,6 +90,11 @@ def unassigned_count(session: Session, user: User) -> int:
         for evaluation, _, _ in policy_service.review_queue(session, institution_id)
         if evaluation_repo.active_assignment(session, evaluation.id) is None
     )
+
+
+def analyzing_count(session: Session, evaluator: User) -> int:
+    """보완 자료로 다시 분석하고 있는 과목 수. 새 결과가 나올 때까지 큐에서 빠져 있어 화면에 따로 알린다."""
+    return evaluation_repo.analyzing_in_review(session, ensure_evaluator(evaluator))
 
 
 def _matches(row: QueueRow, q: str) -> bool:
@@ -170,6 +176,7 @@ def queue(
         total=len(picked),
         page=page,
         pages=pages,
+        analyzing=analyzing_count(session, evaluator),
     )
 
 

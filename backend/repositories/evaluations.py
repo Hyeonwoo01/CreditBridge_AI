@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import ColumnElement, and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from backend.models import (
@@ -33,6 +33,40 @@ def latest_for_syllabus(session: Session, syllabus_id: int) -> CourseEvaluation 
         .limit(1)
     )
     return session.scalars(stmt).first()
+
+
+def _analyzing_count(session: Session, *where: ColumnElement[bool]) -> int:
+    """지금 (다시) 분석하고 있는 강의계획서 수. 한 건씩 볼 때의 규칙(services/case_state.is_analyzing)과 같아야 한다."""
+    stmt = (
+        select(func.count())
+        .select_from(Syllabus)
+        .join(TransferRequest, TransferRequest.id == Syllabus.transfer_request_id)
+        .outerjoin(
+            CourseEvaluation, and_(CourseEvaluation.syllabus_id == Syllabus.id, CourseEvaluation.is_latest.is_(True))
+        )
+        .where(
+            or_(
+                Syllabus.status.in_((SyllabusStatus.UPLOADED, SyllabusStatus.PROCESSING)),
+                CourseEvaluation.status.in_((EvaluationStatus.QUEUED, EvaluationStatus.RUNNING)),
+                and_(CourseEvaluation.id.is_(None), Syllabus.status == SyllabusStatus.READY),
+            ),
+            *where,
+        )
+    )
+    return session.scalars(stmt).one()
+
+
+def analyzing_of_student(session: Session, student_id: int) -> int:
+    return _analyzing_count(session, TransferRequest.student_id == student_id)
+
+
+def analyzing_in_review(session: Session, target_institution_id: int) -> int:
+    """심사를 요청한 과목 중 보완 자료로 다시 분석하고 있는 수 (분석이 끝날 때까지 심사 큐에서 빠져 있다)."""
+    return _analyzing_count(
+        session,
+        TransferRequest.target_institution_id == target_institution_id,
+        TransferRequest.status.in_(("submitted", "decided")),
+    )
 
 
 def latest_done_for_institution(

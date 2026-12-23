@@ -14,6 +14,7 @@ from backend.services import evidence_feedback as feedback_service
 from backend.services import materials as material_service
 from backend.services import review as review_service
 from backend.services import views
+from backend.web import polling
 from backend.web.nav import nav_badges
 from backend.web.notify import send_notifications
 from backend.web.templating import flash, render
@@ -24,11 +25,16 @@ Professor = Depends(require(Role.PROFESSOR))
 
 @router.get("")
 def index(request: Request, user: User = Professor, session: Session = Depends(get_db)) -> Response:
+    items = views.professor_items(session, user)
+    analyzing = sum(item.analyzing for item in items)
+    if polling.is_poll(request):  # 다시 분석하는 과목이 있는 동안 이 화면이 묻는다
+        return polling.answer(analyzing > 0)
     return render(
         request,
         "professor/index.html",
         user=user,
-        items=views.professor_items(session, user),
+        items=items,
+        analyzing=analyzing,
         recent=views.professor_recent(session, user),
         colleagues=views.colleagues(session, user),
     )
@@ -38,7 +44,12 @@ def index(request: Request, user: User = Professor, session: Session = Depends(g
 def evaluation_page(
     request: Request, evaluation_id: int, user: User = Professor, session: Session = Depends(get_db)
 ) -> Response:
+    newer = views.newer_evaluation_id(session, user, evaluation_id)
+    if newer is not None:
+        return RedirectResponse(f"/professor/evaluations/{newer}", status_code=303)
     view = views.evaluation_view(session, user, evaluation_id)
+    if polling.is_poll(request):  # 다시 분석하는 동안 이 화면이 묻는다
+        return polling.answer(view.analyzing)
     return render(request, "professor/evaluation.html", user=user, v=view)
 
 

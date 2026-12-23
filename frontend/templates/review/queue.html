@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "partials/macros.html" import rec_badge, time %}
+{% from "partials/macros.html" import rec_badge, time, waiting %}
 {% block nav %}{% include "review/_nav.html" %}{% endblock %}
 {% block crumb %}{{ _("학사처 심사 워크스페이스 · 심사 대기열") }}{% endblock %}
 {# 정보가 빽빽한 화면은 넓은 작업 폭(docs/DESIGN.md: 워크스페이스 확장형) #}
@@ -68,6 +68,10 @@
     {% endfor %}
   </nav>
 </section>
+
+{% if view.analyzing %}
+{{ waiting("/review", _("보완 자료로 다시 분석하고 있는 과목이 {n}개 있어요. 모두 끝나면 이 목록이 새 결과로 바뀌어요.", n=view.analyzing), "mt-5") }}
+{% endif %}
 
 {# ---- 대기열 표 ---- #}
 <form method="post" action="/review/assign" id="assign-form" class="card mt-5 overflow-hidden p-0" data-select-form>

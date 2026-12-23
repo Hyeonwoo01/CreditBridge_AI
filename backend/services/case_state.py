@@ -16,8 +16,8 @@ from sqlalchemy.orm import Session
 from backend.errors import ConcurrentChangeError, DecisionValidationError, NotFoundError
 from backend.i18n import N_
 from backend.i18n import gettext as tr
-from backend.models import CourseEvaluation
-from backend.models.enums import AppealStatus, EvaluationStatus, RequestStatus
+from backend.models import CourseEvaluation, Syllabus
+from backend.models.enums import AppealStatus, EvaluationStatus, RequestStatus, SyllabusStatus
 from backend.repositories import appeals as appeal_repo
 from backend.repositories import decisions as decision_repo
 from backend.repositories import evaluations as evaluation_repo
@@ -83,13 +83,27 @@ BLOCKED_MESSAGES = {
 }
 
 
+def is_analyzing(syllabus: Syllabus, evaluation: CourseEvaluation | None) -> bool:
+    """아직 (다시) 분석하는 중인지: 글자를 읽거나 AI가 비교하는 중. evaluation은 그 강의계획서의 최신 분석 결과.
+
+    글자를 다 읽고 비교를 시작하기 직전(분석 결과가 없음)도 분석 중으로 본다. 그 사이에 확인한 화면이 끝난 줄 알고
+    멈추지 않게. 기다리는 화면이 다시 묻는 조건과 서버의 답이 모두 이 규칙을 쓴다. 여러 건을 셀 때는 같은 규칙을
+    SQL로 쓴 repositories/evaluations._analyzing_count를 쓴다 (둘이 같은지 test_auto_refresh.py가 확인한다)."""
+    if evaluation is None:
+        return syllabus.status not in (SyllabusStatus.FAILED, SyllabusStatus.DELETED)
+    reading = syllabus.status in (SyllabusStatus.UPLOADED, SyllabusStatus.PROCESSING)
+    return reading or evaluation.status in (EvaluationStatus.QUEUED, EvaluationStatus.RUNNING)
+
+
 def state_of(session: Session, evaluation: CourseEvaluation) -> CaseState:
     request = request_repo.get(session, evaluation.transfer_request_id) if evaluation.transfer_request_id else None
     if request is not None and request.status == RequestStatus.CLOSED:
         return CaseState.CLOSED
     if not evaluation.is_latest:
         return CaseState.SUPERSEDED
-    if evaluation.status in (EvaluationStatus.QUEUED, EvaluationStatus.RUNNING):
+    syllabus = syllabus_repo.get(session, evaluation.syllabus_id)
+    if syllabus is not None and is_analyzing(syllabus, evaluation):
+        # 보완 자료의 글자를 읽는 동안도 분석 중이다. 이때 판정하면 곧 나올 새 결과에는 판정이 없어 또 심사하게 된다
         return CaseState.ANALYZING
     if evaluation.status == EvaluationStatus.FAILED:
         return CaseState.ANALYSIS_FAILED

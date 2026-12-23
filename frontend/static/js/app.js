@@ -34,11 +34,26 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 document.addEventListener("htmx:afterSwap", (e) => localizeTimes(e.target));
 
-// 기다리던 분석이 끝나면 서버가 화면을 새로 부르라고 답한다(HX-Refresh). 올리려고 고른 파일은 새로고침하면 사라지고,
-// 올리는 중이면 끊긴다. 고른 파일이 있으면 이번 답은 넘기고, 4초 뒤에 다시 묻는다.
+// 기다리던 분석이 끝나면 서버가 화면을 새로 부르라고 답한다(HX-Refresh). 새로고침하면 적던 글과 고른 파일이 사라지고,
+// 올리는 중이면 끊긴다. 저장하지 않은 입력이 있으면 이번 답은 넘기고 안내 문구만 바꾼 뒤, 4초 뒤에 다시 묻는다.
+// 검색·계산 조건(GET 폼)은 저장할 내용이 아니라 세지 않는다.
+const isUnsaved = (el) => {
+  if (el.type === "file") return el.files.length > 0;
+  if (el.type === "checkbox" || el.type === "radio") return el.checked !== el.defaultChecked;
+  if (el.tagName === "SELECT") {
+    const first = [...el.options].findIndex((o) => o.defaultSelected);
+    return el.selectedIndex !== Math.max(first, 0);
+  }
+  return el.value !== el.defaultValue;
+};
 document.addEventListener("htmx:beforeOnLoad", (e) => {
   if (!e.detail.xhr.getResponseHeader("HX-Refresh")) return;
-  if ([...document.querySelectorAll("input[type=file]")].some((el) => el.files.length)) e.preventDefault();
+  if (![...document.querySelectorAll("form[method=post] :is(input, select, textarea)")].some(isUnsaved)) return;
+  e.preventDefault();
+  if (e.detail.elt.matches("[data-waiting]")) {
+    e.detail.elt.textContent = t("refresh_held",
+      "새 결과가 나왔어요. 적거나 고른 내용이 사라지지 않게 새로고침을 미뤘어요. 저장하거나 직접 새로고침하면 보여요.");
+  }
 });
 
 // 근거 구절을 누르면 접혀 있는 원문을 펼치고 해당 위치로 이동한다 (FR-25).

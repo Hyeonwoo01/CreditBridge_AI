@@ -5,7 +5,7 @@
 | URL | `GET /professor`, 부재 설정 `POST /professor/away` |
 | 역할 | 학과 교수 |
 | 템플릿 | `professor/index.html` |
-| 화면 테스트 | `test_away_professor_is_replaced_by_delegate`, `test_recent_decisions_on_professor_home` |
+| 화면 테스트 | `test_away_professor_is_replaced_by_delegate`, `test_recent_decisions_on_professor_home`, `test_staff_screens_follow_a_reanalysis` |
 | 기능 | 배정 목록(판정 전 + 이의 신청 재판정), 최근 판정한 심사(판정을 마친 건 다시 열기), FR-19 부재 기간·대리 심사자 |
 
 ## 위치
@@ -46,6 +46,7 @@
 | 상태 | 표시 |
 | --- | --- |
 | 배정 없음 | 파치먼트 "배정된 심사가 없어요." |
+| 다시 분석하는 과목이 있음 | 목록 위에 P05와 같은 안내 줄, 그 카드는 추천 배지·커버리지 대신 "AI 분석 중". 4초마다 확인하고, 끝나면 화면 전체를 스스로 새로고침 (고친 부재 설정을 아직 저장하지 않았으면 미룸) |
 | 판정한 심사 없음 | 파치먼트 "아직 판정한 심사가 없어요." |
 | 부재 저장 | 플래시 "진행 중인 N건을 대리 심사자에게 넘겼어요" + 대리 심사자·심사관 알림 |
 | 복귀 | 플래시 "복귀로 표시했어요." |

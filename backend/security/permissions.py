@@ -20,11 +20,14 @@ def can_view_evaluation(session: Session, user: User, evaluation: CourseEvaluati
     if user.role == Role.EVALUATOR:
         return user.institution_id == request.target_institution_id and request.status != "draft"
     if user.role == Role.PROFESSOR:
-        assignment = evaluation_repo.active_assignment(session, evaluation.id)
+        # 다시 분석하면 배정이 새 결과로 옮겨 간다. 지금 담당 교수는 같은 과목의 이전 분석도 볼 수 있다
+        latest = evaluation_repo.latest_for_syllabus(session, evaluation.syllabus_id)
+        for ev in (evaluation, latest):
+            assignment = evaluation_repo.active_assignment(session, ev.id) if ev is not None else None
+            if assignment is not None and assignment.reviewer_id == user.id:
+                return True
         decision = decision_repo.for_evaluation(session, evaluation.id)
-        return (assignment is not None and assignment.reviewer_id == user.id) or (
-            decision is not None and decision.decided_by == user.id
-        )
+        return decision is not None and decision.decided_by == user.id
     return False  # 기관 관리자는 통계만
 
 

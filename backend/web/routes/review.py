@@ -26,6 +26,7 @@ from backend.services import stats as stats_service
 from backend.services import student as student_service
 from backend.services import views
 from backend.services.csv_import import safe_cell
+from backend.web import polling
 from backend.web.nav import nav_badges
 from backend.web.notify import send_notifications
 from backend.web.templating import flash, render
@@ -46,6 +47,8 @@ def queue(
     user: User = Evaluator,
     session: Session = Depends(get_db),
 ) -> Response:
+    if polling.is_poll(request):  # 다시 분석하는 과목이 있는 동안 이 화면이 묻는다
+        return polling.answer(review_service.analyzing_count(session, user) > 0)
     view = review_service.queue(session, user, tab, department or None, sort, q, page)
     return render(
         request,
@@ -86,7 +89,12 @@ def assign(
 def evaluation_page(
     request: Request, evaluation_id: int, user: User = Evaluator, session: Session = Depends(get_db)
 ) -> Response:
+    newer = views.newer_evaluation_id(session, user, evaluation_id)
+    if newer is not None:
+        return RedirectResponse(f"/review/evaluations/{newer}", status_code=303)
     view = views.evaluation_view(session, user, evaluation_id, with_audit=True)
+    if polling.is_poll(request):  # 다시 분석하는 동안 이 화면이 묻는다
+        return polling.answer(view.analyzing)
     options = review_service.assign_options(session, user, view.evaluation, view.request)
     return render(request, "review/evaluation.html", user=user, v=view, assign=options)
 

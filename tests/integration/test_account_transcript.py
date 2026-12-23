@@ -33,11 +33,13 @@ def test_first_visit_asks_for_transcript_then_requests_reuse_it(client: TestClie
     r = client.get("/student", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/student/transcript"
     page = client.get("/student/transcript").text
-    assert "편입 요청을 만들기 전에 성적표를 먼저 올려 주세요" in page and "성적표 올리기" in page
+    assert "성적표를 먼저 올려 주세요. 인정받을 수 있는 과목마다" in page and "성적표 올리기" in page
     assert "새 요청 만들기" not in page  # 요청은 학생이 만들지 않고 성적표에서 자동으로 생긴다
 
     r = send_transcript(client, token, TRANSCRIPT)
     assert r.headers["location"] == "/student"  # 처음 올리면 홈으로
+    home = client.get("/student").text  # 요청은 자동으로 생기므로 다음에 할 일(강의계획서 올리기)을 알려 준다
+    assert "과목마다 강의계획서를 올려 주세요" in home and "편입 요청을 만들 수 있어요" not in home
     page = client.get("/student/transcript").text
     assert "Calculus I" in page and "과목 2개" in page and "성적표 바꾸기" in page
 

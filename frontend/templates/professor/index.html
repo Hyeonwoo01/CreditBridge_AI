@@ -1,17 +1,20 @@
 {% extends "base.html" %}
-{% from "partials/macros.html" import ai_rec_badge, rec_badge, time %}
+{% from "partials/macros.html" import ai_rec_badge, rec_badge, time, waiting %}
 {% block nav %}{% include "professor/_nav.html" %}{% endblock %}
 {% block content %}
 <header class="grid gap-2">
   <h1 class="page-title">{{ _("배정된 심사 {items}건", items=(items | length)) }}</h1>
   <p class="text-muted">{{ _("근거 구절 비교부터 보고 판정할 수 있어요. 강의계획서 전체를 읽지 않아도 돼요.") }}</p>
 </header>
+{% if analyzing %}
+{{ waiting("/professor", _("보완 자료로 다시 분석하고 있는 과목이 {n}개 있어요. 모두 끝나면 이 목록이 새 결과로 바뀌어요.", n=analyzing), "mt-6") }}
+{% endif %}
 <section class="mt-6 grid gap-3">
   {% for it in items %}
   <a href="/professor/evaluations/{{ it.evaluation.id }}" class="card grid gap-2 p-5 hover:border-primary/40">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <span class="font-semibold">{{ it.syllabus.course_code }} {{ it.syllabus.course_title }}</span>
-      <span class="flex items-center gap-2">{{ ai_rec_badge(it.evaluation.recommendation) }}{% if it.evaluation.coverage is not none and it.candidate and it.evaluation.recommendation != "insufficient" %}<strong class="tabular-nums" title="{{ _('개념 커버리지') }}">{{ it.evaluation.coverage | pct }}</strong>{% endif %}</span>
+      <span class="flex items-center gap-2">{% if it.analyzing %}<span class="badge">{{ _("AI 분석 중") }}</span>{% else %}{{ ai_rec_badge(it.evaluation.recommendation) }}{% endif %}{% if not it.analyzing and it.evaluation.coverage is not none and it.candidate and it.evaluation.recommendation != "insufficient" %}<strong class="tabular-nums" title="{{ _('개념 커버리지') }}">{{ it.evaluation.coverage | pct }}</strong>{% endif %}</span>
     </div>
     {% if it.appeal %}<span class="w-fit badge text-reject">{{ _("이의 신청 재판정") }}</span>{% endif %}
     <span class="text-sm text-muted">{{ _("→ {candidate} · 배정 {time}", candidate=(it.candidate.code if it.candidate else _('후보 없음')), time=(time(it.assignment.assigned_at, "date"))) }}{% if it.delegated_from %} {{ _("· {name} 교수 부재로 대리 배정", name=(it.delegated_from.name)) }}{% endif %}</span>

@@ -29,7 +29,7 @@ from backend.models import (
     TransferRequest,
     User,
 )
-from backend.models.enums import EvaluationStatus, RequestStatus, Role
+from backend.models.enums import EvaluationStatus, RequestStatus, Role, SyllabusStatus
 from backend.repositories import allocations as allocation_repo
 from backend.repositories import audit as audit_repo
 from backend.repositories import catalog as catalog_repo
@@ -41,7 +41,7 @@ from backend.repositories import syllabi as syllabus_repo
 from backend.repositories import users as user_repo
 from backend.schemas.extraction import SyllabusExtraction
 from backend.schemas.results import CandidateResult, EvaluationResult, EvidenceView
-from backend.security.permissions import ensure_can_view_evaluation
+from backend.security.permissions import can_view_evaluation, ensure_can_view_evaluation
 from backend.services import accounts as account_service
 from backend.services import ai_monitoring, case_state, degree_audit, review_frameworks
 from backend.services import appeals as appeal_service
@@ -128,6 +128,17 @@ class EvaluationView:
 
     def span_id(self, side: str, evidence: EvidenceView, course_code: str, concept: str) -> int | None:
         return self.span_ids.get((side, evidence.char_start, evidence.char_end, f"{course_code}|{concept}"[:255]))
+
+    @property
+    def analyzing(self) -> bool:
+        """이 과목을 아직 (다시) 분석하는 중. 화면이 다시 묻는 조건이자 서버의 답이다 (backend/web/polling.py)."""
+        return case_state.is_analyzing(self.syllabus, self.evaluation)
+
+    @property
+    def reanalysis_failed(self) -> bool:
+        """보완 자료를 읽지 못해 이전 결과가 그대로 남은 과목. 알리지 않으면 이전 결과를 새 결과로 오해한다."""
+        done = self.evaluation.is_latest and self.evaluation.status == EvaluationStatus.DONE
+        return done and self.syllabus.status == SyllabusStatus.FAILED and self.decision is None
 
     @property
     def primary(self) -> CandidateResult | None:
@@ -282,6 +293,18 @@ def evaluation_view(session: Session, user: User, evaluation_id: int, *, with_au
     return view
 
 
+def newer_evaluation_id(session: Session, user: User, evaluation_id: int) -> int | None:
+    """보완 자료로 다시 분석해 더 새로운 결과가 있으면 그 번호, 없으면 None. 교직원이 옛 알림이나 열어 둔 화면으로
+    이전 분석을 열면 최신 결과로 보내는 데 쓴다. 판정한 분석은 기록이므로 그대로 보여 준다."""
+    evaluation = evaluation_repo.get(session, evaluation_id)
+    if evaluation is None or evaluation.is_latest or decision_repo.for_evaluation(session, evaluation.id) is not None:
+        return None
+    latest = evaluation_repo.latest_for_syllabus(session, evaluation.syllabus_id)
+    if latest is None or latest.id == evaluation.id or not can_view_evaluation(session, user, latest):
+        return None
+    return latest.id
+
+
 def latest_evaluation_id(session: Session, user: User, syllabus_id: int) -> int | None:
     syllabus = syllabus_repo.get(session, syllabus_id)
     if syllabus is None:
@@ -398,6 +421,7 @@ class StudentHome:
     unread_results: int = 0  # 아직 열어 보지 않은 판정 결과 알림
     total: StudentTotal | None = None  # 과목이 하나도 없으면 None
     transcript: StudentTranscript | None = None  # 계정 성적표 (과목 요청을 만드는 근거)
+    analyzing: int = 0  # AI가 지금 분석하고 있는 강의계획서 수 (0이 될 때까지 화면이 기다린다)
     degree: degree_audit.Audit | None = None  # 졸업 요건 진행 (리뷰 v3 P1-6, 소속 대학이 있을 때)
 
     @property
@@ -511,6 +535,7 @@ def student_home(session: Session, student: User) -> StudentHome:
         unread_results=notification_service.unread_of_kinds(session, student, notification_service.RESULT_KINDS),
         total=total,
         transcript=student_service.account_transcript(session, student),
+        analyzing=student_service.analyzing_count(session, student),
         degree=degree_audit.audit_for(session, student, total_inst.id, merged) if total_inst is not None else None,
     )
 
@@ -551,6 +576,10 @@ class ProfessorItem:
     assignment: Assignment
     delegated_from: User | None
     appeal: Appeal | None = None  # 이의 신청 재판정 건
+
+    @property
+    def analyzing(self) -> bool:
+        return case_state.is_analyzing(self.syllabus, self.evaluation)
 
 
 def professor_items(session: Session, professor: User) -> list[ProfessorItem]:

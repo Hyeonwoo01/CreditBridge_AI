@@ -42,6 +42,7 @@ from backend.repositories import evaluations as evaluation_repo
 from backend.repositories import requests as request_repo
 from backend.repositories import syllabi as syllabus_repo
 from backend.repositories import users as user_repo
+from backend.security.permissions import can_view_evaluation
 from backend.services import appeals as appeal_service
 from backend.services import audit, case_state, degree_audit, notifications, review_frameworks, scoring
 from backend.services import credits as credit_service
@@ -234,6 +235,9 @@ def ensure_assigned(session: Session, professor: User, evaluation: CourseEvaluat
         raise PermissionDeniedError(tr("최종 판정은 배정된 학과 교수만 할 수 있어요."))
     assignment = evaluation_repo.active_assignment(session, evaluation.id)
     if assignment is None or assignment.reviewer_id != professor.id:
+        if not evaluation.is_latest and can_view_evaluation(session, professor, evaluation):
+            # 화면을 열어 둔 사이 다시 분석해 배정이 새 결과로 옮겨 갔다. 적은 내용을 잃지 않게 권한 오류 대신 알려 준다
+            raise DecisionValidationError(tr(case_state.BLOCKED_MESSAGES[case_state.CaseState.SUPERSEDED]))
         raise PermissionDeniedError(tr("본인에게 배정된 건만 판정할 수 있어요."))
 
 

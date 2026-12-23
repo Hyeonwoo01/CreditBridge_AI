@@ -1,4 +1,4 @@
-{% from "partials/macros.html" import ai_rec_badge, rec_badge, conf_badge, time %}
+{% from "partials/macros.html" import ai_rec_badge, rec_badge, conf_badge, time, waiting %}
 {# 근거 구절 옆 원본 파일 링크 (FR-25): PDF는 그 쪽(#page=N), 이미지는 원본 이미지. 새 탭으로 연다 #}
 {# 담당 교수만: 근거 구절 옆 맞음·틀림 #}
 {% macro feedback(side, e, c, k) -%}
@@ -35,8 +35,18 @@
 {% if v.grade_failed and not v.decision %}
 <div class="mt-6 rounded-md bg-pearl p-4 text-sm text-reject" role="status">{{ _("성적이 학칙의 인정 최저 성적에 못 미쳐 인정 대상이 아니에요. 학과 교수 심사 없이 제외되고 예상 인정 학점에도 넣지 않아요.") }}</div>
 {% endif %}
-{% if ev.status in ('queued', 'running') %}
-<div class="mt-6 flex items-center gap-3 rounded-md bg-parchment p-4 text-sm"{% if user.role == 'student' %} hx-get="/student/evaluations/{{ ev.id }}" hx-trigger="every 4s" hx-swap="none"{% endif %}><span class="size-4 animate-spin rounded-full border-2 border-primary/20 border-t-primary"></span>{{ _("AI가 강의계획서를 대상 과목과 비교하고 있어요.") }}</div>
+{# 다시 분석하는 동안: 이 화면이 끝났는지 묻는다. 교직원 화면은 글자를 읽는 동안에도 이전 결과 위에 알린다. 오류로 다시 그린 판정 화면(form)은
+   새로고침하면 적은 내용이 사라지므로 묻지 않는다 #}
+{% set comparing = ev.status in ('queued', 'running') %}
+{% if v.analyzing and not form and (comparing or user.role != 'student') %}
+{{ waiting(
+     {'student': '/student', 'professor': '/professor'}.get(user.role, '/review') ~ '/evaluations/' ~ ev.id,
+     _("AI가 강의계획서를 대상 과목과 비교하고 있어요. 끝나면 이 화면이 자동으로 바뀌어요.") if comparing else _("보완 자료를 받아 다시 분석하고 있어요. 아래는 이전 결과이고, 끝나면 이 화면이 새 결과로 바뀌어요."),
+     "mt-6") }}
+{% elif v.reanalysis_failed and user.role != 'student' %}
+<div class="mt-6 rounded-md bg-pearl p-4 text-sm text-reject" role="status">{{ _("보완 자료로 다시 분석하지 못했어요. 아래는 이전 결과예요. 자료가 꼭 필요하면 보완 자료를 다시 요청해 주세요.") }}</div>
+{% endif %}
+{% if comparing %}
 {% elif ev.status == 'failed' %}
 <div class="mt-6 rounded-md bg-pearl p-4 text-sm text-reject">{{ ev.error_message | t }}</div>
 {% else %}

@@ -3,9 +3,9 @@
 | 항목 | 내용 |
 | --- | --- |
 | URL | `GET /professor/evaluations/{id}`, 판정 `POST /professor/evaluations/{id}/decision`, 보완 요청 `POST /professor/evaluations/{id}/materials` |
-| 역할 | 학과 교수 (본인에게 배정된 건, 또는 본인이 판정한 건 열람) |
+| 역할 | 학과 교수 (본인에게 배정된 건과 그 과목의 이전 분석, 또는 본인이 판정한 건 열람) |
 | 템플릿 | `professor/evaluation.html` + `partials/evaluation.html`, `partials/history.html`, `partials/material_request_form.html` |
-| 화면 테스트 | `test_professor_decision_rules_and_portal`, `test_reason_dialog_reopens_on_validation_error`, `test_evidence_links_open_original_pdf_page` |
+| 화면 테스트 | `test_professor_decision_rules_and_portal`, `test_reason_dialog_reopens_on_validation_error`, `test_evidence_links_open_original_pdf_page`, `test_staff_screens_follow_a_reanalysis`, `test_professor_opens_new_result_from_material_notice` |
 | 최대 폭 | 확장형 `max-w-[1440px]` (좌우 원문 대조 칸을 넓게). 하단 판정 바도 같은 폭 |
 | 기능 | FR-09 최종 판정(선택형 사유), FR-11 일관성 경보, FR-20 모바일 승인, FR-22 보완 자료 요청, FR-23 재판정, FR-25 원본 PDF 쪽 열기, 심사 건 내부 메모 |
 
@@ -120,6 +120,8 @@
 | AI 추천 범위 제한 (리뷰 v3 P1-7) | `AI_RECOMMENDATION_MODE=evidence_only`면 P04와 같이 등급·신뢰도를 숨기고 판정 칩에서 "AI 추천대로 승인"이 빠짐. 승인을 보내면 422 "지금은 AI 추천 등급을 쓰지 않아요. '수정'에서 판정 결과를 직접 골라 주세요." |
 | 상태 칩 (리뷰 v3 P0-6) | 머리 줄에 "상태: …" 칩(`data-case-state`). 교수 심사 중·보완 자료 대기·판정 완료·이의 신청 접수·이의 신청 재판정 중 등 `services/case_state.py`의 상태 이름 |
 | 판정 완료 | 판정 카드·하단 바 숨김, 분석 결과 영역에 판정 박스 |
+| 보완 자료로 다시 분석 중 | P06과 같은 안내와 자동 새로고침. 판정 카드·하단 바·보완 요청을 숨기고 내부 메모만 남길 수 있다. 다시 분석하지 못했으면 P06과 같은 빨강 안내를 이전 결과 위에 보여 주고 판정 카드가 다시 나온다 |
+| 이전 분석 주소로 들어옴 ("보완 자료가 도착했어요" 알림·열어 둔 화면) | 최신 결과 화면으로 303. 열어 둔 이전 화면에서 판정을 보내면 저장하지 않고 422 "다시 분석한 최신 결과가 있어요…"와 함께 적은 내용을 그대로 다시 보여 준다 |
 | 이의 신청 받아들여짐 | 판정 카드가 "이의 신청 재판정"으로 다시 나타나고(하단 바 "재판정 확정") 원 판정은 기록으로 남음 |
 | 확정 후 | `/professor`로 이동, 플래시 "판정을 확정했어요", 학생에게 알림 |
 

@@ -8,6 +8,12 @@
 {% if ai_limited() %}<span class="badge" data-ai-limited>{{ _("AI 등급 숨김") }}</span>{% else %}{{ rec_badge(rec) }}{% endif %}
 {%- endmacro %}
 
+{# 분석을 기다리는 안내. 4초마다 url에 다시 묻고, 끝나면 화면 전체가 스스로 새로고침된다 (backend/web/polling.py).
+   저장하지 않은 글이나 고른 파일이 있으면 app.js가 새로고침을 미루고 이 문구를 바꾼다 #}
+{% macro waiting(url, text, cls="mt-4") -%}
+<p class="{{ cls }} flex items-center gap-3 rounded-md bg-parchment p-4 text-sm text-ink-80" role="status" data-waiting hx-get="{{ url }}" hx-trigger="every 4s" hx-swap="none"><span class="size-4 shrink-0 animate-spin rounded-full border-2 border-primary/20 border-t-primary"></span>{{ text }}</p>
+{%- endmacro %}
+
 {% macro conf_badge(conf) -%}
 <span class="{{ {'high': 'badge-approve', 'medium': 'badge-elective', 'low': 'badge-reject'}.get(conf, 'badge') }}">{{ _("신뢰도 {conf}", conf=(conf | conf)) }}</span>
 {%- endmacro %}

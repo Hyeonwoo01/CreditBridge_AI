@@ -27,7 +27,6 @@ from backend.models import (
 )
 from backend.models.enums import (
     DecisionResult,
-    EvaluationStatus,
     PolicyRuleType,
     RequestStatus,
     Role,
@@ -49,6 +48,7 @@ from backend.security.permissions import ensure_can_view_evaluation
 from backend.services import analysis, audit, materials, notifications
 from backend.services import credits as credit_service
 from backend.services import policy as policy_service
+from backend.services.case_state import is_analyzing
 
 
 @dataclass(frozen=True)
@@ -536,6 +536,11 @@ def submit_request(session: Session, student: User, request: TransferRequest) ->
 STAGES = [N_("접수"), N_("AI 분석"), N_("교수 검토"), N_("확정")]
 
 
+def analyzing_count(session: Session, student: User) -> int:
+    """지금 분석하고 있는 이 학생의 강의계획서 수. 학생 홈이 보여 주고, 0이 될 때까지 4초마다 다시 묻는다."""
+    return evaluation_repo.analyzing_of_student(session, student.id)
+
+
 @dataclass(frozen=True)
 class CourseRow:
     syllabus: Syllabus
@@ -559,12 +564,7 @@ class CourseRow:
 
     @property
     def analyzing(self) -> bool:
-        """아직 분석 중: 글자를 읽거나 AI가 비교하는 중. 글자를 다 읽고 비교를 시작하기 직전(분석 결과가 없음)도
-        분석 중으로 본다. 그 사이에 확인한 화면이 끝난 줄 알고 멈추지 않게."""
-        if self.evaluation is None:
-            return self.syllabus.status not in (SyllabusStatus.FAILED, SyllabusStatus.DELETED)
-        reading = self.syllabus.status in (SyllabusStatus.UPLOADED, SyllabusStatus.PROCESSING)
-        return reading or self.evaluation.status in (EvaluationStatus.QUEUED, EvaluationStatus.RUNNING)
+        return is_analyzing(self.syllabus, self.evaluation)
 
     @property
     def grade_failed(self) -> bool:
@@ -833,6 +833,7 @@ class Readiness:
     done: int
     total: int
     todos: list[Todo]
+    analyzing: bool = False  # 서류는 다 찼지만 AI가 아직 분석하는 중 (끝나야 심사를 요청할 수 있다)
 
     @property
     def percent(self) -> int | None:
@@ -854,6 +855,7 @@ def readiness(session: Session, request: TransferRequest) -> Readiness:
             course = (s.course_code or s.course_title or s.original_filename).strip()
             todos.append(Todo("missing", tr("{course} 보완 자료 제출", course=course), f"/student/syllabi/{s.id}"))
     done = total = 0
+    analyzing = False
     if request.status == RequestStatus.DRAFT:
         entries = request_repo.transcript_entries(session, request.id)
         total += 1
@@ -893,7 +895,9 @@ def readiness(session: Session, request: TransferRequest) -> Readiness:
         failed = sum(1 for s in syllabi if s.status == SyllabusStatus.FAILED)
         if failed:
             todos.append(Todo("missing", tr("분석하지 못한 강의계획서 {failed}건 다시 올리기", failed=failed), base))
-        busy = any(s.status in (SyllabusStatus.UPLOADED, SyllabusStatus.PROCESSING) for s in syllabi)
-        if syllabi and not busy and not any(t.kind == "missing" for t in todos):
-            todos.append(Todo("action", tr("학사처에 심사 요청하기"), f"{base}#submit"))
-    return Readiness(request, done, total, todos)
+        if syllabi and not any(t.kind == "missing" for t in todos):
+            # AI가 비교하는 동안에는 요청 화면의 버튼도 눌리지 않으므로 할 일에 넣지 않는다
+            analyzing = any(is_analyzing(s, evaluation_repo.latest_for_syllabus(session, s.id)) for s in syllabi)
+            if not analyzing:
+                todos.append(Todo("action", tr("학사처에 심사 요청하기"), f"{base}#submit"))
+    return Readiness(request, done, total, todos, analyzing)
