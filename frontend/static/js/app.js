@@ -34,6 +34,13 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 document.addEventListener("htmx:afterSwap", (e) => localizeTimes(e.target));
 
+// 기다리던 분석이 끝나면 서버가 화면을 새로 부르라고 답한다(HX-Refresh). 올리려고 고른 파일은 새로고침하면 사라지고,
+// 올리는 중이면 끊긴다. 고른 파일이 있으면 이번 답은 넘기고, 4초 뒤에 다시 묻는다.
+document.addEventListener("htmx:beforeOnLoad", (e) => {
+  if (!e.detail.xhr.getResponseHeader("HX-Refresh")) return;
+  if ([...document.querySelectorAll("input[type=file]")].some((el) => el.files.length)) e.preventDefault();
+});
+
 // 근거 구절을 누르면 접혀 있는 원문을 펼치고 해당 위치로 이동한다 (FR-25).
 document.addEventListener("click", (e) => {
   const link = e.target.closest("a[data-jump]");

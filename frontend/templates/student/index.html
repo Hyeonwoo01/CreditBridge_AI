@@ -37,7 +37,7 @@
 {% endif %}
 
 {% if home.transcript and home.transcript.status == 'processing' %}
-<p class="mt-4 flex items-center gap-3 rounded-md bg-parchment p-4 text-sm text-ink-80" role="status"><span class="size-4 animate-spin rounded-full border-2 border-primary/20 border-t-primary"></span>{{ _("성적표를 읽고 있어요. 성적이 C 이상인 과목이 곧 아래에 나와요. 잠시 뒤 새로고침해 주세요.") }}</p>
+<p class="mt-4 flex items-center gap-3 rounded-md bg-parchment p-4 text-sm text-ink-80" role="status" hx-get="/student/transcript" hx-trigger="every 4s" hx-swap="none"><span class="size-4 animate-spin rounded-full border-2 border-primary/20 border-t-primary"></span>{{ _("성적표를 읽고 있어요. 다 읽으면 성적이 C 이상인 과목이 아래에 자동으로 나와요.") }}</p>
 {% elif home.transcript and home.transcript.status == 'failed' %}
 <p class="mt-4 rounded-md bg-pearl p-4 text-sm text-reject" role="alert">{{ home.transcript.error_message | t }} <a href="/student/transcript" class="underline">{{ _("성적표 다시 올리기") }}</a></p>
 {% endif %}

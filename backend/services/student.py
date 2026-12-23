@@ -25,7 +25,15 @@ from backend.models import (
     TransferRequest,
     User,
 )
-from backend.models.enums import DecisionResult, PolicyRuleType, RequestStatus, Role, SyllabusStatus, TranscriptStatus
+from backend.models.enums import (
+    DecisionResult,
+    EvaluationStatus,
+    PolicyRuleType,
+    RequestStatus,
+    Role,
+    SyllabusStatus,
+    TranscriptStatus,
+)
 from backend.repositories import allocations as allocation_repo
 from backend.repositories import appeals as appeal_repo
 from backend.repositories import audit as audit_repo
@@ -548,6 +556,15 @@ class CourseRow:
     # 승인된 배분 원장에서 이 과목에 배정된 학점 (없으면 None). 다른 과목과 합쳐 인정됐으면 그 대상 과목 코드
     allocated: float | None = None
     combined_into: str | None = None
+
+    @property
+    def analyzing(self) -> bool:
+        """아직 분석 중: 글자를 읽거나 AI가 비교하는 중. 글자를 다 읽고 비교를 시작하기 직전(분석 결과가 없음)도
+        분석 중으로 본다. 그 사이에 확인한 화면이 끝난 줄 알고 멈추지 않게."""
+        if self.evaluation is None:
+            return self.syllabus.status not in (SyllabusStatus.FAILED, SyllabusStatus.DELETED)
+        reading = self.syllabus.status in (SyllabusStatus.UPLOADED, SyllabusStatus.PROCESSING)
+        return reading or self.evaluation.status in (EvaluationStatus.QUEUED, EvaluationStatus.RUNNING)
 
     @property
     def grade_failed(self) -> bool:

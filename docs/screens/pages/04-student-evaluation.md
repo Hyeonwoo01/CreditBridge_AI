@@ -5,7 +5,7 @@
 | URL | `GET /student/evaluations/{id}` (목록에서는 `/student/syllabi/{id}` → 최신 결과로 이동) |
 | 역할 | 학생 (본인 건만) |
 | 템플릿 | `student/evaluation.html`, `partials/evaluation.html` |
-| 화면 테스트 | `test_material_request_flow_keeps_assignment`, `test_evidence_links_jump_to_source_positions` |
+| 화면 테스트 | `test_material_request_flow_keeps_assignment`, `test_evidence_links_jump_to_source_positions`, `test_course_page_refreshes_itself_for_student_only` |
 | 기능 | FR-05 매핑·커버리지, FR-06 근거, FR-07 추천·신뢰도, FR-08 정보 부족, FR-22 보완 자료 제출, FR-23 이의 신청, FR-25 근거 위치 이동(원문 위치·원본 PDF 쪽) |
 
 ## 위치
@@ -83,7 +83,7 @@
 | 상태 | 표시 |
 | --- | --- |
 | AI 추천 범위 제한 (리뷰 v3 P1-7) | 서버가 `AI_RECOMMENDATION_MODE=evidence_only`면 추천 요약 위에 "지금은 AI 추천 등급과 신뢰도를 보여 주지 않아요…"(`data-ai-limited-note`), 등급 배지 자리에 "AI 등급 숨김", 신뢰도 배지와 큰 등급 글은 숨김. 근거 구절·커버리지는 그대로. 예상 인정 학점에서도 판정 전 과목의 AI 추정은 빠짐 |
-| 분석 중 | 회전 표시 + "AI가 강의계획서를 대상 과목과 비교하고 있어요." |
+| 분석 중 | 회전 표시 + "AI가 강의계획서를 대상 과목과 비교하고 있어요." 4초마다 확인하고, 끝나면 화면 전체를 스스로 새로고침 (심사관·교수 화면은 스스로 바뀌지 않음) |
 | 분석 실패 | 빨강 문구 (AI 설정이 없으면 "AI 분석 설정(API 키)이 아직 없어 …") |
 | 대응 과목 없음 | "대응하는 과목을 찾지 못했어요" + 사유 문장. 추천이 선택 인정이면 "대응하는 전공 과목은 없어요 · 일반 선택 학점으로 인정을 추천해요" (특정 과목 대신 일반 선택 학점, 심사관·교수 화면도 같은 문구) |
 

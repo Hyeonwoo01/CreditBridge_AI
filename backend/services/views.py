@@ -347,17 +347,12 @@ def request_view(
         credits_per_semester=per_semester,
         ai_estimates=not get_settings().ai_limited,
     )
-    processing = any(
-        r.syllabus.status in ("uploaded", "processing")
-        or (r.evaluation and r.evaluation.status in ("queued", "running"))
-        for r in rows
-    )
     return RequestView(
         request,
         rows,
         request_repo.transcript_entries(session, request.id),
         simulation,
-        processing,
+        any(r.analyzing for r in rows),
         privacy_service.latest_for_request(session, request),
         show if show in ("all", "approved", "supplement", "review") else "all",
         student_service.is_empty_draft(session, request),

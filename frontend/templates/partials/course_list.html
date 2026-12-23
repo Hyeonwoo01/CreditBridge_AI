@@ -3,14 +3,13 @@
   {% for row in view.visible_rows %}
   {% set ev = row.evaluation %}
   {% set cov = ev.coverage if ev and ev.coverage is not none and row.candidate_code and ev.recommendation != 'insufficient' else none %}
-  {% set analyzing = row.syllabus.status in ('uploaded', 'processing') or (ev and ev.status in ('queued', 'running')) %}
   <article class="card grid gap-4 p-5 {{ 'border-elective/50' if row.group == 'supplement' else '' }}">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div class="grid min-w-0 gap-1">
         <div class="flex flex-wrap items-center gap-2">
           {% if row.syllabus.status == 'failed' %}
             <span class="badge text-reject">{{ _("분석 실패") }}</span>
-          {% elif analyzing %}
+          {% elif row.analyzing %}
             <span class="badge"><span class="size-3 animate-spin rounded-full border-2 border-primary/20 border-t-primary"></span>{{ _("AI 분석 중") }}</span>
           {% elif row.grade_failed and not row.decision %}
             <span class="badge-reject">{{ _("성적 기준 미달") }}</span>

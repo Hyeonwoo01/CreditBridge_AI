@@ -9,7 +9,7 @@ from backend.documents.storage import get_storage
 from backend.errors import CreditBridgeError
 from backend.i18n import gettext as tr
 from backend.models import User
-from backend.models.enums import Role
+from backend.models.enums import EvaluationStatus, Role, TranscriptStatus
 from backend.security.csrf import check_csrf
 from backend.security.session import require
 from backend.services import appeals as appeal_service
@@ -37,6 +37,16 @@ def _back(request: Request) -> str:
     return path + (f"?{referer.query}" if referer.query else "") if path.startswith("/student") else "/student"
 
 
+# 기다리는 화면은 자기 주소로 다시 묻는다. 그 답이 브라우저에 저장되면 뒤로 가기 때 화면 대신 나올 수 있어 막는다
+NO_STORE = {"Cache-Control": "no-store"}
+
+
+def _poll(waiting: bool) -> Response:
+    """성적표 읽기·AI 분석을 기다리는 화면이 4초마다 묻는 요청(HTMX)의 답. 끝났으면 화면 전체를 새로 부르게 한다.
+    일부만 바꾸면 합계·진행 단계·버튼이 예전 그대로 남아서다. 올리려고 고른 파일이 있으면 app.js가 미룬다."""
+    return Response(status_code=204, headers=NO_STORE if waiting else {**NO_STORE, "HX-Refresh": "true"})
+
+
 def _read(files: list[UploadFile]) -> list[student_service.UploadedFile]:
     return [
         student_service.UploadedFile(filename=f.filename or "upload", data=f.file.read()) for f in files if f.filename
@@ -52,11 +62,14 @@ def index(request: Request, user: User = Student, session: Session = Depends(get
 
 @router.get("/transcript")
 def transcript_page(request: Request, user: User = Student, session: Session = Depends(get_db)) -> Response:
+    transcript = student_service.account_transcript(session, user)
+    if request.headers.get("HX-Request"):  # 성적표를 읽는 동안 학생 홈과 이 화면이 묻는다
+        return _poll(transcript is not None and transcript.status == TranscriptStatus.PROCESSING)
     return render(
         request,
         "student/transcript.html",
         user=user,
-        transcript=student_service.account_transcript(session, user),
+        transcript=transcript,
         grade_failed=policy_service.for_student(session, user).grade_failed,
     )
 
@@ -138,8 +151,14 @@ def request_page(
     session: Session = Depends(get_db),
 ) -> Response:
     view = views.request_view(session, user, request_id, tuition, degree, show)
-    template = "partials/course_list.html" if request.headers.get("HX-Request") else "student/request.html"
-    return render(request, template, user=user, view=view, stages=student_service.STAGES)
+    if not request.headers.get("HX-Request"):
+        return render(request, "student/request.html", user=user, view=view, stages=student_service.STAGES)
+    if not view.processing:
+        return _poll(waiting=False)
+    # 여러 과목을 분석하는 중이면 먼저 끝난 과목부터 목록에 보여 준다
+    courses = render(request, "partials/course_list.html", user=user, view=view, stages=student_service.STAGES)
+    courses.headers.update(NO_STORE)
+    return courses
 
 
 @router.post("/requests/{request_id}/syllabi")
@@ -256,6 +275,8 @@ def evaluation_page(
     request: Request, evaluation_id: int, user: User = Student, session: Session = Depends(get_db)
 ) -> Response:
     view = views.evaluation_view(session, user, evaluation_id)
+    if request.headers.get("HX-Request"):  # AI가 비교하는 동안 이 화면이 묻는다
+        return _poll(view.evaluation.status in (EvaluationStatus.QUEUED, EvaluationStatus.RUNNING))
     notification_service.mark_seen(session, user, link=f"/student/evaluations/{evaluation_id}")
     return render(request, "student/evaluation.html", user=user, v=view)
 

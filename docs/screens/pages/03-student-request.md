@@ -5,7 +5,7 @@
 | URL | `GET /student/requests/{id}?show=all\|approved\|supplement\|review&tuition=&degree=` (`show`가 목록에 없는 값이면 422) |
 | 역할 | 학생 (본인 요청만, 남의 요청은 403) |
 | 템플릿 | `student/request.html`, `partials/course_list.html` |
-| 화면 테스트 | `test_request_page_shows_simulation_and_stage`, `test_student_report_filters_courses` |
+| 화면 테스트 | `test_request_page_shows_simulation_and_stage`, `test_student_report_filters_courses`, `test_request_page_refreshes_itself_when_analysis_ends` |
 | 최대 폭 | 기본 `max-w-[1280px]` |
 | 기능 | FR-01 업로드, FR-02 성적표 연결, FR-15 사전 시뮬레이션, FR-21 진행 상황, FR-13 삭제 요청, FR-22 보완 요청 안내 |
 
@@ -91,7 +91,7 @@
 
 | 상태 | 라벨 | 필터 그룹 |
 | --- | --- | --- |
-| 분석 중 | 회전 표시 + "AI 분석 중" (4초마다 HTMX로 목록 갱신, 현재 필터 유지) | 심사 중 |
+| 분석 중 | 회전 표시 + "AI 분석 중" (글자를 다 읽고 비교를 시작하기 직전도 포함). 4초마다 확인해 과목 목록만 바꾸고(현재 필터 유지), 모든 과목이 끝나면 화면 전체를 스스로 새로고침해 예상 인정 학점·진행 현황·[학사처에 심사 요청]까지 바꾼다. 올리려고 고른 파일이 있으면 사라지지 않게 새로고침을 미룬다 | 심사 중 |
 | 분석 실패 | "분석 실패" 빨강 + 오류 문구 (서버에 AI API 키·모델이 없으면 "AI 분석 설정(API 키)이 아직 없어 분석하지 못했어요. 기관 관리자에게 알려 주세요.") | 심사 중 |
 | 성적 기준 미달(판정 전) | "성적 기준 미달" 빨강 + 성적 기준 미달 안내(학생의 학칙 정책 `min_grade` 기준, 데모는 C 이상·P/PASS/S). 진행 막대는 확정 단계. 연결된 성적표 성적이 정책 기준 미달이면(`policy.grade_failed_syllabus_ids`) 교수 배정·심사 큐에서 빠지고 판정 기록은 만들지 않음. 인정 최저 성적 정책이 없으면 성적으로 빼지 않음 | 전체에서만 보임 |
 | 판정 확정(직접·선택 인정) | "승인 완료 · 직접 인정 / 선택 인정" 초록 | 승인 완료 |

@@ -23,7 +23,7 @@
   </div>
   <p class="text-sm text-muted">{{ _("올린 날 {time}", time=(time(transcript.uploaded_at))) }}{% if transcript.masked_name %} · {{ _("등록됨: {transcript_masked_name}", transcript_masked_name=(transcript.masked_name)) }}{% endif %}</p>
   {% if transcript.status == 'failed' %}<p class="text-sm text-reject">{{ transcript.error_message | t }}</p>{% endif %}
-  {% if transcript.status == 'processing' %}<p class="text-sm text-muted">{{ _("과목 목록을 정리하고 있어요. 잠시 뒤 새로고침해 주세요. 그동안에도 편입 요청을 만들고 강의계획서를 올릴 수 있어요.") }}</p>{% endif %}
+  {% if transcript.status == 'processing' %}<p class="text-sm text-muted" hx-get="/student/transcript" hx-trigger="every 4s" hx-swap="none">{{ _("과목 목록을 정리하고 있어요. 다 되면 여기에 자동으로 나와요. 그동안 다른 화면을 봐도 돼요.") }}</p>{% endif %}
   {% if transcript.lines %}
   <div class="overflow-x-auto">
     <table class="w-full text-sm">

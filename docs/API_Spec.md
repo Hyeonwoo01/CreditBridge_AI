@@ -69,16 +69,16 @@ CreditBridge AI는 서버가 화면을 그려 보내는 앱이다 (FastAPI + Jin
 | # | 메서드 | 경로 | 역할 | 입력 | 응답 | 화면 | FR |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | S1 | GET | `/student` | 학생 | – | HTML / 303→S2(계정 성적표가 없으면) | P02 | FR-15·21 |
-| S2 | GET | `/student/transcript` | 학생 | – | HTML (계정 성적표 상태·과목 줄·인정 최저 성적 미달 표시) | P26 | FR-02 |
+| S2 | GET | `/student/transcript` | 학생 | – | HTML (계정 성적표 상태·과목 줄·인정 최저 성적 미달 표시). 성적표를 읽는 동안 P02·P26이 4초마다 부르면(`HX-Request`) 204, 끝났으면 204 + `HX-Refresh: true` | P26 | FR-02 |
 | S2-1 | POST | `/student/requests/{id}/delete` | 학생(본인) | `csrf_token` | 303→`/student` / 303→S3 + 빨강 플래시(서류가 있거나 제출한 요청) | P02·P03 | FR-15 |
-| S3 | GET | `/student/requests/{id}` | 학생(본인) | `show`(all·approved·supplement·review), `tuition`, `degree` | HTML | P03 | FR-01·02·15·21 |
+| S3 | GET | `/student/requests/{id}` | 학생(본인) | `show`(all·approved·supplement·review), `tuition`, `degree` | HTML. 분석하는 동안 화면이 4초마다 부르면(`HX-Request`) 과목 목록 조각, 모두 끝났으면 204 + `HX-Refresh: true` | P03 | FR-01·02·15·21 |
 | S4 | POST | `/student/requests/{id}/syllabi` | 학생(본인) | `files[]`(최대 30), `csrf_token` | 303→S3 | P03 | FR-01 |
 | S5 | POST | `/student/transcript` | 학생 | `file`, `csrf_token` | 303→S1(처음) 또는 S2. 작업 큐가 과목 줄을 뽑아 성적 C 이상 과목마다 요청을 만들고(이미 있으면 아직 제출하지 않은 요청만 새 값으로), 예전 방식 초안에는 과목 목록을 복사 | P26 | FR-02·13 |
 | S6 | POST | `/student/requests/{id}/entries/{entry_id}` | 학생(본인) | `syllabus_id`(빈 값=연결 안 함), `csrf_token` | 303→S3`#transcript` (예전 방식 여러 과목 요청, 제출 뒤에는 바꿀 수 없음) | P03 | FR-02 |
 | S7 | POST | `/student/requests/{id}/submit` | 학생(본인) | `csrf_token` | 303→S3. 정보가 충분한 과목(분석 완료·정보 부족 아님·대응 과목 있음·열린 보완 요청 없음)은 이때 학과 교수에게 자동 배정 | P03 | FR-18·21 |
 | S8 | POST | `/student/requests/{id}/delete-documents` | 학생(본인) | `csrf_token` | 303→S3 | P03 | FR-13 |
 | S9 | GET | `/student/syllabi/{id}` | 학생(본인) | – | 303→그 강의계획서의 최신 분석(S10) | P03 | – |
-| S10 | GET | `/student/evaluations/{id}` | 학생(본인) | – | HTML (새 결과 알림 읽음 처리) | P04 | FR-05~08·22·25 |
+| S10 | GET | `/student/evaluations/{id}` | 학생(본인) | – | HTML (새 결과 알림 읽음 처리). AI가 비교하는 동안 화면이 4초마다 부르면(`HX-Request`) 204, 끝났으면 204 + `HX-Refresh: true` | P04 | FR-05~08·22·25 |
 | S11 | POST | `/student/syllabi/{id}/supplement` | 학생(본인) | `file`, `csrf_token` | 303→S3 | P04 | FR-22 |
 | S12 | GET | `/student/evaluations/{id}/appeal` | 학생(본인) | – | HTML | P22 | FR-23 |
 | S13 | POST | `/student/evaluations/{id}/appeal` | 학생(본인) | `reason`(20~3000자), `files[]`(최대 3), `csrf_token` | 303→S14 / 422 | P22 | FR-23 |
