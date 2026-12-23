@@ -4,15 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{% block title %}CreditBridge AI{% endblock %}</title>
-  <link rel="icon" href="/static/img/favicon-64.png" type="image/png">
-  <link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">
-  {# 홈 화면에 추가해 앱처럼 열기 (iPhone·iPad 웹 푸시는 이렇게 연 화면에서만 동작) #}
+  <link rel="icon" href="{{ static('img/favicon-64.png') }}" type="image/png">
+  <link rel="apple-touch-icon" href="{{ static('img/apple-touch-icon.png') }}">
+  {# 홈 화면에 추가해 앱처럼 열기 (iPhone·iPad 웹 푸시는 이렇게 연 화면에서만 동작).
+     주소가 바뀌면 이미 추가한 앱을 다른 앱으로 볼 수 있어, 이 파일만 static()을 쓰지 않는다 #}
   <link rel="manifest" href="/static/manifest.webmanifest">
   {# 한·영 혼용 본문용 Pretendard (불러오지 못하면 시스템 글꼴로 대체) #}
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-  <link rel="stylesheet" href="/static/css/app.css">
-  <script src="/static/js/htmx.min.js" defer></script>
-  <script src="/static/js/app.js" defer></script>
+  <link rel="stylesheet" href="{{ static('css/app.css') }}">
+  <script src="{{ static('js/htmx.min.js') }}" defer></script>
+  <script src="{{ static('js/app.js') }}" defer></script>
   {# app.js가 쓰는 문구 (화면 언어) #}
   <script type="application/json" id="i18n-js">{{ {
     "reject_title": tr("학점 불인정 사유 선택 및 소명"),
@@ -30,7 +31,7 @@
   <header class="sticky top-0 z-30 bg-black text-white">
     <div class="mx-auto flex h-11 {{ self.width() }} items-center justify-between gap-4 px-4 md:px-10">
       <a href="/" class="flex shrink-0 items-center gap-1.5 font-display text-[15px] font-semibold tracking-[-0.2px]">
-        <span class="flex h-8 items-center rounded-sm bg-white px-1"><img src="/static/img/logo-mark.png" alt="" width="36" height="26" class="h-[26px] w-auto"></span>
+        <span class="flex h-8 items-center rounded-sm bg-white px-1"><img src="{{ static('img/logo-mark.png') }}" alt="" width="36" height="26" class="h-[26px] w-auto"></span>
         CreditBridge AI
       </a>
       {% if user %}

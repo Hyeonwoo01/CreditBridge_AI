@@ -1,10 +1,8 @@
 import logging
 from collections.abc import Awaitable, Callable
-from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse, Response
-from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from backend.config import get_settings
@@ -16,6 +14,7 @@ from backend.web.api import decisions as api_decisions
 from backend.web.api import evaluations as api_evaluations
 from backend.web.api import sis as api_sis
 from backend.web.routes import account, admin, auth, notifications, professor, review, shared, student
+from backend.web.static_files import STATIC, VersionedStaticFiles
 from backend.web.templating import render
 
 configure_logging()
@@ -66,16 +65,14 @@ async def choose_locale(request: Request, call_next: Callable[[Request], Awaitab
     return await call_next(request)
 
 
-# 화면 파일(템플릿·CSS·JS·이미지)은 저장소 루트의 frontend/ 에 있다
-FRONTEND = Path(__file__).resolve().parents[1] / "frontend"
-app.mount("/static", StaticFiles(directory=FRONTEND / "static"), name="static")
+app.mount("/static", VersionedStaticFiles(directory=STATIC), name="static")
 
 
 @app.get("/sw.js", include_in_schema=False)
 def service_worker() -> Response:
     """웹 푸시 서비스 워커. 사이트 전체(/)를 범위로 쓰려면 루트 주소에서 내보내야 한다."""
     return FileResponse(
-        FRONTEND / "static" / "js" / "sw.js",
+        STATIC / "js" / "sw.js",
         media_type="text/javascript",
         headers={"Cache-Control": "no-cache"},
     )

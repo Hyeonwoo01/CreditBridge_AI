@@ -532,6 +532,7 @@ creditbridge/
 │       ├── routes/         # 화면 라우트 (student · review · professor · admin · account · shared …)
 │       ├── api/            # JSON API (분석 결과·판정·학사정보 연동)
 │       ├── nav.py          # 역할별 메뉴 숫자 배지
+│       ├── static_files.py # CSS·JS·이미지 주소(내용 번호 ?v=)와 보관 기간
 │       └── templating.py   # Jinja2 환경 (frontend/templates 사용)
 ├── frontend/               # 프론트엔드 (서버가 그려 보내는 화면 파일)
 │   ├── templates/          # Jinja2 + HTMX
@@ -596,6 +597,7 @@ docs/API_Spec.md(API 명세: 엔드포인트·화면 버튼 대응·조회 API),
 - 폴더: 백엔드(Python)는 backend/(import도 backend.*), 프론트엔드(화면 파일)는 frontend/ — 템플릿 frontend/templates, CSS·JS·이미지 frontend/static, Tailwind 입력 frontend/tailwind/input.css. 둘은 한 앱으로 함께 실행된다
 - 화면 디자인은 docs/DESIGN.md를 따른다. 화면 폭은 기본 1280px, 심사 큐·원문 대조 화면만 1440px(frontend/templates/base.html의 {% block width %})
 - 의존 방향: web -> services -> repositories -> models (web은 repositories를 직접 부르지 않고 services/views.py를 쓴다)
+- 템플릿에서 CSS·JS·이미지 주소는 /static/…을 직접 적지 않고 {{ static('css/app.css') }}로 쓴다. 파일 내용이 바뀌면 주소도 바뀌어, 배포하면 브라우저가 바로 새 파일을 받는다 (backend/web/static_files.py)
 - 화면 문구는 한국어 원문 + 영어 번역(backend/i18n.py, backend/locales/en.json). 템플릿은 {{ _("…") }}, 파이썬은 tr("…")(backend.i18n.gettext). DB에 저장하는 글(알림·분석 경고·오류)은 번역하지 않고 N_("…")로 표시한 한국어로 저장하고, 화면에서 | t 필터로 바꾼다. 자리표시자는 {이름}
 - SQL은 backend/repositories에만 작성
 - LLM 호출은 backend/ai/llm_client.py를 통해서만

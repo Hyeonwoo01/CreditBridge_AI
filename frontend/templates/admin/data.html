@@ -94,7 +94,7 @@
       <li><strong class="text-ink">concepts</strong>{{ _(": 학과가 정한 필수 개념을") }} <code>;</code>{{ _("로 구분 (예:") }} <code>Limits;Derivatives;Integrals</code>{{ _("). AI가 개념마다 다뤘는지 비교해요.") }}</li>
       <li>{{ _("level(선택): 과목 수준 설명. 수준 차이 판단에 써요.") }}</li>
     </ul>
-    <a href="/static/samples/courses.csv" download class="btn-text w-fit text-sm">{{ _("예시 파일 받기") }}</a>
+    <a href="{{ static('samples/courses.csv') }}" download class="btn-text w-fit text-sm">{{ _("예시 파일 받기") }}</a>
     {{ file_field(".csv,text/csv") }}
     <div class="grid gap-3 md:grid-cols-2">
       <label class="field"><span>{{ _("출처") }} <span class="text-muted">{{ _("(예: 2027 학사 편람, 포털 주소)") }}</span></span><input class="input h-11" name="source" maxlength="500"></label>
@@ -190,7 +190,7 @@
       <li>{{ _("학생은") }} <strong class="text-ink">department</strong>{{ _("에 편입 전공(과목 CSV의 학과명), ") }}<strong class="text-ink">source_institution</strong>{{ _("에 출신 대학(④에 등록된 이름)을 적어요. 학생은 이 두 값으로 편입 요청을 만들고 직접 고르지 않아요. 비우면 나중에 계정 목록에서 정할 수 있어요.") }}</li>
       <li>{{ _("비밀번호 열은 없어요.") }} {% if email_enabled %}{{ _("새 계정마다 본인 메일로") }} <strong class="text-ink">{{ _("비밀번호 설정 링크") }}</strong>{{ _("(72시간 유효)를 자동으로 보내요") }}{% else %}{{ _("메일 발송이 설정되지 않아 새 계정마다 임시 비밀번호를 만들어 가져온 직후 한 번만 보여드려요") }}{% endif %}{{ _(". 이미 있는 이메일은 건너뛰어요.") }}</li>
     </ul>
-    <a href="/static/samples/accounts.csv" download class="btn-text w-fit text-sm">{{ _("예시 파일 받기") }}</a>
+    <a href="{{ static('samples/accounts.csv') }}" download class="btn-text w-fit text-sm">{{ _("예시 파일 받기") }}</a>
     {{ file_field(".csv,text/csv") }}
     <button class="btn-primary w-fit">{{ _("계정 가져오기") }}</button>
     {% if account_errors %}{{ errors_box(account_errors) }}{% endif %}

@@ -18,6 +18,7 @@ from backend.services.credits import SYSTEM_LABELS as CREDIT_UNIT_LABEL
 from backend.services.decisions import REASON_HINTS, REASON_LABELS
 from backend.services.evidence_status import APPLICABILITY_LABELS, AUTHENTICITY_LABELS, SOURCE_LABELS
 from backend.services.policy import TYPE_LABELS as POLICY_TYPE_LABEL
+from backend.web.static_files import static_url
 
 TEMPLATES = Jinja2Templates(directory=Path(__file__).resolve().parents[2] / "frontend" / "templates")
 
@@ -217,6 +218,7 @@ TEMPLATES.env.globals.update(
     reason_hints=REASON_HINTS,
     _=gettext_markup,
     tr=gettext,  # 이스케이프하지 않은 글 (JSON 등)
+    static=static_url,  # 화면 파일 주소: 내용이 바뀌면 주소도 바뀐다
     current_locale=get_locale,
     locale_labels=LABELS,
     demo_mode=lambda: get_settings().demo_mode,  # 공개 데모 안내·데모 계정 버튼

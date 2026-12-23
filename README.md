@@ -243,7 +243,7 @@ backend/         ← 백엔드 (Python, import 이름도 backend)
   models/        SQLAlchemy 2.0, 테이블당 1파일
   workers/       Celery 작업
   security/      세션·권한·CSRF·개인정보 마스킹·악성코드 검사(ClamAV, 기본 꺼짐)
-  web/           라우트(routes/), JSON API(api/), 템플릿 렌더링(templating.py: frontend/templates 사용), 역할별 메뉴 숫자 배지(nav.py)
+  web/           라우트(routes/), JSON API(api/), 템플릿 렌더링(templating.py: frontend/templates 사용), 역할별 메뉴 숫자 배지(nav.py), CSS·JS 주소와 보관 기간(static_files.py)
 frontend/        ← 프론트엔드 (서버가 그려 보내는 화면 파일)
   templates/     Jinja2 + HTMX 템플릿: base · login · account · student · review · professor · admin · partials · notifications · stats · report
   static/        css/app.css(빌드 결과) · js/app.js · img/(로고·아이콘) · samples/(CSV 예시)

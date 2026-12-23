@@ -9,7 +9,8 @@ from backend.db.base import Base
 
 config = context.config
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # 기본값은 이미 만들어진 로그를 모두 끈다. 테스트처럼 앱과 같은 프로세스에서 돌려도 앱 로그가 남게 한다
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 
