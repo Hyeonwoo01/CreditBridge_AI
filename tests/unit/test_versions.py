@@ -61,8 +61,11 @@ def test_concept_trends_and_added_text() -> None:
         2, "direct", 0.8, [("limits", "taught", 0.9, 2), ("Series", "taught", 0.8, 1), ("Proofs", "taught", 0.7, 1)]
     )
     syllabus = Syllabus(raw_text="Week 1\n\n[보완 자료: plan.pdf]\nWeek 9: Eigenvalues")
-    files = [SupplementFile(id=1, file_key="k/plan.pdf", created_at=datetime(2026, 10, 1, 12))]
-    cmp = versions.compare(before, after, syllabus, files)
+    files = [
+        SupplementFile(id=1, file_key="k/photo.jpg", created_at=datetime(2026, 10, 1, 6)),  # 읽지 못한 자료는 뺀다
+        SupplementFile(id=2, file_key="k/plan.pdf", created_at=datetime(2026, 10, 1, 12)),
+    ]
+    cmp = versions.compare(before, after, syllabus, files, [before, after])
     assert [c.trend for c in cmp.concepts] == ["up", "down", "new"]
     assert cmp.counts["up"] == 1 and cmp.trend("rec") == "up" and cmp.trend("coverage") == "up"
     assert cmp.concepts[0].evidence_before == 1 and cmp.concepts[0].evidence_after == 2
@@ -71,5 +74,5 @@ def test_concept_trends_and_added_text() -> None:
     assert versions.previous_done(before, [after, before]) is None
 
     other = _evaluation(3, "elective", 0.6, [("Vectors", "partial", 0.6, 1)], course=2)
-    cmp = versions.compare(after, other, syllabus, [])
+    cmp = versions.compare(after, other, syllabus, [], [before, after, other])
     assert not cmp.same_candidate and not cmp.concepts and not cmp.added

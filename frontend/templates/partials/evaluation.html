@@ -43,12 +43,12 @@
      {'student': '/student', 'professor': '/professor'}.get(user.role, '/review') ~ '/evaluations/' ~ ev.id,
      _("AI가 강의계획서를 대상 과목과 비교하고 있어요. 끝나면 이 화면이 자동으로 바뀌어요.") if comparing else _("보완 자료를 받아 다시 분석하고 있어요. 아래는 이전 결과이고, 끝나면 이 화면이 새 결과로 바뀌어요."),
      "mt-6") }}
-{% elif v.reanalysis_failed and user.role != 'student' %}
-<div class="mt-6 rounded-md bg-pearl p-4 text-sm text-reject" role="status">{{ _("보완 자료로 다시 분석하지 못했어요. 아래는 이전 결과예요. 자료가 꼭 필요하면 보완 자료를 다시 요청해 주세요.") }}</div>
+{% elif v.reanalysis_failed %}
+<div class="mt-6 rounded-md bg-pearl p-4 text-sm text-reject" role="status">{% if user.role == 'student' %}{{ v.syllabus.error_message | t }} {{ _("아래는 이전 결과예요.") }} <a class="underline" href="#supplement">{{ _("보완 자료 다시 올리기") }}</a>{% else %}{{ _("보완 자료로 다시 분석하지 못했어요. 아래는 이전 결과예요. 보완 요청을 다시 보내지 않아도 학생이 바로 다시 올릴 수 있어요.") }}{% endif %}</div>
 {% endif %}
 {% if comparing %}
 {% elif ev.status == 'failed' %}
-<div class="mt-6 rounded-md bg-pearl p-4 text-sm text-reject">{{ ev.error_message | t }}</div>
+<div class="mt-6 rounded-md bg-pearl p-4 text-sm text-reject">{{ ev.error_message | t }}{% if user.role != 'student' and ev.is_latest %} {{ _("학생이 바로 다시 올릴 수 있고, 새 결과가 나오면 담당 교수 배정은 그대로 이어져요.") }}{% endif %}</div>
 {% else %}
 
 {# ---- 추천 요약 ---- #}
@@ -108,8 +108,8 @@
 {% if v.material_requests %}
 <section class="mt-3 grid gap-2">
   {% for m in v.material_requests | reverse %}
-  <div class="rounded-md border p-4 text-sm {{ 'border-elective/40 bg-elective-subtle' if m.status == 'open' else 'border-divider text-muted' }}">
-    <p class="font-semibold">{{ _("보완 자료 요청 · {open}", open=(_('학생 제출 대기') if m.status == 'open' else _('제출됨'))) }} <span class="font-normal text-muted">· {{ v.users[m.requested_by].name if m.requested_by in v.users else '' }} · {{ time(m.created_at) }}</span></p>
+  <div class="rounded-md border p-4 text-sm {{ 'border-elective/40 bg-elective-subtle' if m in v.open_materials else 'border-divider text-muted' }}">
+    <p class="font-semibold">{{ _("보완 자료 요청 · {open}", open=(_('제출됨') if m.status != 'open' else _('학생 제출 대기') if m in v.open_materials else _('올린 자료를 읽는 중') if v.analyzing else _('자료 없이 끝남'))) }} <span class="font-normal text-muted">· {{ v.users[m.requested_by].name if m.requested_by in v.users else '' }} · {{ time(m.created_at) }}</span></p>
     {% if m.items %}<ul class="mt-1 list-disc pl-5">{% for i in m.items %}<li>{{ i | ai_item(r) }}</li>{% endfor %}</ul>{% endif %}
     {% if m.note %}<p class="mt-1">{{ m.note }}</p>{% endif %}
   </div>

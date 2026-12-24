@@ -45,10 +45,11 @@ from backend.repositories import syllabi as syllabus_repo
 from backend.repositories import transcripts as transcript_repo
 from backend.repositories import users as user_repo
 from backend.security.permissions import ensure_can_view_evaluation
-from backend.services import analysis, audit, materials, notifications
+from backend.services import analysis, audit, evidence_status, materials, notifications, privacy
 from backend.services import credits as credit_service
 from backend.services import policy as policy_service
-from backend.services.case_state import is_analyzing
+from backend.services.case_state import failure_reason, is_analyzing, without_result
+from backend.services.versions import SUPPLEMENT_MARK
 
 
 @dataclass(frozen=True)
@@ -302,6 +303,31 @@ def delete_empty_request(session: Session, student: User, request_id: int) -> No
     session.commit()
 
 
+def supplement_block(
+    request: TransferRequest, syllabus: Syllabus, latest: CourseEvaluation | None, *, decided: bool, asked: bool
+) -> str | None:
+    """학생이 이 과목에 보완 자료를 올릴 수 없는 이유 (화면에서 | t). 올릴 수 있으면 None (FR-08, FR-22).
+
+    제출 전에는 언제든, 제출 뒤에는 자료가 필요할 때만 받는다: 심사관·교수가 요청했거나(asked), 진위를 확인하려고
+    공식 자료를 기다리거나, 먼저 올린 자료로 다시 분석하지 못했을 때. 화면의 올리는 칸·버튼과 서버의 검사가 이 규칙을
+    함께 써서, 올리라고 안내해 놓고 받지 않는 일이 없게 한다."""
+    if syllabus.status == SyllabusStatus.DELETED or is_analyzing(syllabus, latest):
+        return N_("분석이 끝난 강의계획서에만 보완 자료를 올릴 수 있어요.")
+    if decided:
+        return N_("판정이 끝난 과목이에요. 결과에 이의가 있으면 이의 신청을 해 주세요.")
+    failed = failure_reason(syllabus, latest) is not None
+    needed = asked or failed or syllabus.authenticity in evidence_status.HOLD
+    if request.status != RequestStatus.DRAFT and not needed:
+        return N_("심사 중인 과목은 학사처나 교수의 보완 자료 요청이 있을 때만 자료를 올릴 수 있어요.")
+    return None
+
+
+def needs_syllabus(syllabus: Syllabus, latest: CourseEvaluation | None) -> bool:
+    """강의계획서부터 다시 올려야 하는지: 끝내 분석하지 못해 심사할 결과가 없을 때. 단, 보완 자료를 덧붙인 뒤 AI 비교만
+    실패했으면 강의계획서를 바꿀 때 그 자료까지 사라지므로, 보완 자료를 다시 올리게 한다 (supplement_block)."""
+    return without_result(syllabus, latest) and SUPPLEMENT_MARK.search(syllabus.raw_text) is None
+
+
 @dataclass(frozen=True)
 class UploadResult:
     created: list[Syllabus]
@@ -321,15 +347,17 @@ def add_syllabi(
     if request.status != RequestStatus.DRAFT:
         raise CreditBridgeError(tr("심사에 제출한 요청에는 과목을 추가할 수 없어요."))
     _check_daily_limit(session, student, "syllabus.upload", len(files))
+    replaced: list[Syllabus] = []
     if request.course_key:
-        # 성적표 과목 하나로 만든 요청: 그 과목의 강의계획서 한 건만 (분석에 실패한 것은 세지 않음)
-        kept = [s for s in syllabus_repo.of_request(session, request.id) if s.status != SyllabusStatus.FAILED]
+        # 성적표 과목 하나로 만든 요청: 그 과목의 강의계획서 한 건만. 끝내 분석하지 못한 파일은 새 파일로 바꾼다
+        uploaded = syllabus_repo.of_request(session, request.id)
+        replaced = [s for s in uploaded if needs_syllabus(s, evaluation_repo.latest_for_syllabus(session, s.id))]
         fresh = [
             f
             for f in files
             if syllabus_repo.in_request_with_hash(session, request.id, analysis.content_hash(f.data)) is None
         ]
-        if len(kept) + len(fresh) > 1:
+        if len(uploaded) - len(replaced) + len(fresh) > 1:
             raise UploadRejectedError(
                 tr("이 과목에는 강의계획서를 한 건만 올려요. 자료가 더 있으면 과목 화면에서 보완 자료로 내 주세요.")
             )
@@ -378,6 +406,8 @@ def add_syllabi(
         # 어느 과목의 강의계획서인지 이미 알므로 성적표 줄을 바로 연결한다
         for entry in request_repo.transcript_entries(session, request.id):
             entry.syllabus_id, entry.link_confirmed = result.created[0].id, True
+        for old in replaced:
+            privacy.erase_syllabus(session, storage, old)
     session.commit()
     return result
 
@@ -410,26 +440,24 @@ def store_supplement(
     session: Session, storage: ObjectStorage, student: User, syllabus: Syllabus, file: UploadedFile
 ) -> str:
     """보완 자료 파일을 저장한다. 텍스트 추출과 재분석은 작업 큐(syllabus.supplement)가 맡는다 (FR-08, FR-22).
-
-    제출 전에는 언제든, 제출 뒤에는 심사관·교수의 보완 자료 요청이 열려 있을 때만 올릴 수 있다.
-    """
+    언제 올릴 수 있는지는 supplement_block 한 곳에서 정한다."""
     if syllabus.owner_id != student.id:
         raise PermissionDeniedError(tr("본인의 강의계획서만 보완할 수 있어요."))
-    if syllabus.status in (SyllabusStatus.UPLOADED, SyllabusStatus.PROCESSING, SyllabusStatus.DELETED):
-        raise CreditBridgeError(tr("분석이 끝난 강의계획서에만 보완 자료를 올릴 수 있어요."))
     request = request_repo.get(session, syllabus.transfer_request_id) if syllabus.transfer_request_id else None
     if request is None:
         raise NotFoundError(tr("편입 요청을 찾을 수 없어요."))
     latest = evaluation_repo.latest_for_syllabus(session, syllabus.id)
-    if latest is not None and decision_repo.for_evaluation(session, latest.id) is not None:
-        raise CreditBridgeError(tr("판정이 끝난 과목이에요. 결과에 이의가 있으면 이의 신청을 해 주세요."))
-    open_requests = materials.open_for_syllabus(session, syllabus.id)
-    if request.status != RequestStatus.DRAFT and not open_requests:
-        raise CreditBridgeError(
-            tr("심사 중인 과목은 학사처나 교수의 보완 자료 요청이 있을 때만 자료를 올릴 수 있어요.")
-        )
+    block = supplement_block(
+        request,
+        syllabus,
+        latest,
+        decided=latest is not None and decision_repo.for_evaluation(session, latest.id) is not None,
+        asked=bool(materials.open_for_syllabus(session, syllabus.id)),
+    )
+    if block is not None:
+        raise CreditBridgeError(tr(block))
     _check_daily_limit(session, student, "syllabus.supplement")
-    key = _save_supplement(session, storage, student, syllabus, file, open_requests)
+    key = _save_supplement(session, storage, syllabus, file)
     audit.record(session, student, "syllabus.supplement", "syllabus", str(syllabus.id))
     session.commit()
     return key
@@ -440,8 +468,8 @@ def store_supplement_by_staff(
 ) -> tuple[Syllabus, str]:
     """심사관이 학생 대신 보완 자료를 올린다 (권한 매트릭스: 문서 업로드는 심사관 소속 기관 전체).
 
-    학생이 메일·종이로 낸 자료를 심사관이 받은 경우. 심사 중(제출 뒤)·판정 전 과목만. 열린 보완 요청은 처리됨으로
-    바뀌고 학생에게 알림이 간다. 재분석은 작업 큐(syllabus.supplement)가 맡는다."""
+    학생이 메일·종이로 낸 자료를 심사관이 받은 경우. 심사 중(제출 뒤)·판정 전 과목만. 학생에게 알림이 가고, 열린 보완
+    요청은 자료를 읽은 뒤 처리됨으로 바뀐다. 재분석은 작업 큐(syllabus.supplement)가 맡는다."""
     if evaluator.role != Role.EVALUATOR:
         raise PermissionDeniedError(tr("심사관 계정만 학생 대신 자료를 올릴 수 있어요."))
     evaluation = evaluation_repo.get(session, evaluation_id)
@@ -457,10 +485,9 @@ def store_supplement_by_staff(
         raise CreditBridgeError(tr("최신 분석 화면에서 올려 주세요."))
     if decision_repo.for_evaluation(session, evaluation.id) is not None:
         raise CreditBridgeError(tr("판정이 끝난 과목에는 자료를 올릴 수 없어요. 이의 신청으로 다시 심사해요."))
-    if syllabus.status in (SyllabusStatus.UPLOADED, SyllabusStatus.PROCESSING, SyllabusStatus.DELETED):
+    if syllabus.status == SyllabusStatus.DELETED or is_analyzing(syllabus, latest):
         raise CreditBridgeError(tr("분석이 끝난 강의계획서에만 보완 자료를 올릴 수 있어요."))
-    open_requests = materials.open_for_syllabus(session, syllabus.id)
-    key = _save_supplement(session, storage, evaluator, syllabus, file, open_requests)
+    key = _save_supplement(session, storage, syllabus, file)
     notifications.notify(
         session,
         [u for u in [user_repo.get_by_id(session, request.student_id)] if u is not None],
@@ -484,27 +511,18 @@ def _tenant_of(session: Session, syllabus: Syllabus) -> int | None:
     return syllabus.institution_id
 
 
-def _save_supplement(
-    session: Session,
-    storage: ObjectStorage,
-    actor: User,
-    syllabus: Syllabus,
-    file: UploadedFile,
-    open_requests: list[MaterialRequest],
-) -> str:
+def _save_supplement(session: Session, storage: ObjectStorage, syllabus: Syllabus, file: UploadedFile) -> str:
+    """파일을 저장하고 다시 분석하는 중으로 바꾼다. 원문·내용 해시·보완 요청은 자료를 실제로 읽은 뒤에 바뀐다
+    (analysis.add_supplement). 읽지 못하면 모두 그대로 남아 바로 다시 올릴 수 있다."""
     ext = doc_text.validate_upload(file.filename, file.data, get_settings().max_upload_mb)
     key = storage.new_key("supplements", file.filename, _tenant_of(session, syllabus))
     storage.put(key, file.data, doc_text.CONTENT_TYPES[ext])
+    asked = materials.open_for_syllabus(session, syllabus.id)
     material_repo.add_file(
         session,
-        SupplementFile(
-            syllabus_id=syllabus.id, file_key=key, material_request_id=open_requests[0].id if open_requests else None
-        ),
+        SupplementFile(syllabus_id=syllabus.id, file_key=key, material_request_id=asked[0].id if asked else None),
     )
-    # 원본이 바뀌었으므로 내용 해시도 새로 만든다 (이전 해시 + 보완 파일)
-    syllabus.content_hash = analysis.content_hash(syllabus.content_hash.encode(), file.data)
-    syllabus.status = SyllabusStatus.UPLOADED
-    materials.mark_fulfilled(session, actor, syllabus)
+    syllabus.status, syllabus.error_message = SyllabusStatus.UPLOADED, None
     return key
 
 
@@ -515,8 +533,11 @@ def submit_request(session: Session, student: User, request: TransferRequest) ->
     syllabi = syllabus_repo.of_request(session, request.id)
     if not syllabi:
         raise CreditBridgeError(tr("강의계획서를 한 건 이상 올려 주세요."))
-    if any(s.status in (SyllabusStatus.UPLOADED, SyllabusStatus.PROCESSING) for s in syllabi):
+    latest = {s.id: evaluation_repo.latest_for_syllabus(session, s.id) for s in syllabi}
+    if any(is_analyzing(s, latest[s.id]) for s in syllabi):
         raise CreditBridgeError(tr("분석이 끝난 뒤에 제출할 수 있어요."))
+    if all(without_result(s, latest[s.id]) for s in syllabi):
+        raise CreditBridgeError(tr("분석한 결과가 없어 심사를 요청할 수 없어요. 파일을 다시 올려 주세요."))
     if not has_transcript(request):
         transcript = transcript_repo.for_student(session, student.id)
         if transcript is not None and transcript.status == TranscriptStatus.PROCESSING:
@@ -561,10 +582,24 @@ class CourseRow:
     # 승인된 배분 원장에서 이 과목에 배정된 학점 (없으면 None). 다른 과목과 합쳐 인정됐으면 그 대상 과목 코드
     allocated: float | None = None
     combined_into: str | None = None
+    can_supplement: bool = False  # 지금 보완 자료를 올릴 수 있는지 (supplement_block)
 
     @property
     def analyzing(self) -> bool:
         return is_analyzing(self.syllabus, self.evaluation)
+
+    @property
+    def failure(self) -> str | None:
+        """마지막 분석이 실패한 이유 (화면에서 | t). 이전 결과로 이미 판정했으면 학생이 할 일이 없으므로 None."""
+        return None if self.decision is not None else failure_reason(self.syllabus, self.evaluation)
+
+    @property
+    def without_result(self) -> bool:
+        return without_result(self.syllabus, self.evaluation)
+
+    @property
+    def needs_syllabus(self) -> bool:
+        return needs_syllabus(self.syllabus, self.evaluation)
 
     @property
     def grade_failed(self) -> bool:
@@ -596,9 +631,8 @@ def course_rows(session: Session, request: TransferRequest) -> list[CourseRow]:
     )
     appeals = appeal_repo.latest_for_evaluations(session, [e.id for e in evaluations.values() if e])
     open_materials: dict[int, list[MaterialRequest]] = {}
-    for m in material_repo.for_syllabi(session, [s.id for s in syllabi]):
-        if m.status == "open":
-            open_materials.setdefault(m.syllabus_id, []).append(m)
+    for m in materials.waiting(session, [s.id for s in syllabi]):
+        open_materials.setdefault(m.syllabus_id, []).append(m)
     converter = credit_service.for_request(session, request)
     owner = user_repo.get_by_id(session, request.student_id)
     policy = policy_service.for_student(session, owner, request.target_institution_id) if owner else None
@@ -658,6 +692,10 @@ def course_rows(session: Session, request: TransferRequest) -> list[CourseRow]:
                 failed_grade=s.id in failed,
                 allocated=allocated.get(s.id),
                 combined_into=combined_into.get(s.id) if decision is None and s.id in combined_into else None,
+                can_supplement=supplement_block(
+                    request, s, ev, decided=decision is not None, asked=s.id in open_materials
+                )
+                is None,
             )
         )
     return rows
@@ -845,18 +883,29 @@ class Readiness:
 
 
 def readiness(session: Session, request: TransferRequest) -> Readiness:
-    """할 일: 보완 자료 요청, (초안이면) 성적표·강의계획서 누락과 연결 확인, 분석 실패, 심사 요청."""
+    """할 일: 보완 자료 요청과 다시 올리기, (초안이면) 성적표·강의계획서 누락과 연결 확인, 분석 실패, 심사 요청."""
     base = f"/student/requests/{request.id}"
+    draft = request.status == RequestStatus.DRAFT
     syllabi = syllabus_repo.of_request(session, request.id)
+    latest = {s.id: evaluation_repo.latest_for_syllabus(session, s.id) for s in syllabi}
+    decided = decision_repo.for_evaluations(session, [e.id for e in latest.values() if e])
+    asked = {m.syllabus_id for m in materials.waiting(session, [s.id for s in syllabi])}
     todos: list[Todo] = []
-    asked = {m.syllabus_id for m in material_repo.for_syllabi(session, [s.id for s in syllabi]) if m.status == "open"}
+    unread: set[int] = set()  # 분석하지 못해 강의계획서부터 다시 올려야 하는 파일. 준비된 서류로 세지 않는다
     for s in syllabi:
+        ev = latest[s.id]
+        course = (s.course_code or s.course_title or s.original_filename).strip()
         if s.id in asked:
-            course = (s.course_code or s.course_title or s.original_filename).strip()
             todos.append(Todo("missing", tr("{course} 보완 자료 제출", course=course), f"/student/syllabi/{s.id}"))
+        elif draft and needs_syllabus(s, ev):
+            unread.add(s.id)
+        elif ev is not None and ev.id not in decided and failure_reason(s, ev) is not None:
+            todos.append(
+                Todo("missing", tr("{course} 보완 자료 다시 올리기", course=course), f"/student/syllabi/{s.id}")
+            )
     done = total = 0
     analyzing = False
-    if request.status == RequestStatus.DRAFT:
+    if draft:
         entries = request_repo.transcript_entries(session, request.id)
         total += 1
         if has_transcript(request):
@@ -869,6 +918,7 @@ def readiness(session: Session, request: TransferRequest) -> Readiness:
             unconfirmed = sum(1 for e in entries if e.syllabus_id is not None and not e.link_confirmed)
             total += len(entries)
             done += len(entries) - unlinked - unconfirmed
+            done -= sum(1 for e in entries if e.link_confirmed and e.syllabus_id in unread)
             if unlinked and request.course_key:
                 course = (entries[0].code or entries[0].title).strip()
                 todos.append(
@@ -888,16 +938,24 @@ def readiness(session: Session, request: TransferRequest) -> Readiness:
                 )
         else:
             total += 1
-            if syllabi:
+            if len(syllabi) > len(unread):
                 done += 1
-            else:
+            elif not syllabi:
                 todos.append(Todo("missing", tr("강의계획서 올리기"), f"{base}#upload"))
-        failed = sum(1 for s in syllabi if s.status == SyllabusStatus.FAILED)
-        if failed:
-            todos.append(Todo("missing", tr("분석하지 못한 강의계획서 {failed}건 다시 올리기", failed=failed), base))
+        if unread and request.course_key and entries:
+            course = (entries[0].code or entries[0].title).strip()
+            todos.append(Todo("missing", tr("{course} 강의계획서 다시 올리기", course=course), f"{base}#upload"))
+        elif unread:
+            todos.append(
+                Todo(
+                    "missing",
+                    tr("분석하지 못한 강의계획서 {failed}건 다시 올리기", failed=len(unread)),
+                    f"{base}#upload",
+                )
+            )
         if syllabi and not any(t.kind == "missing" for t in todos):
             # AI가 비교하는 동안에는 요청 화면의 버튼도 눌리지 않으므로 할 일에 넣지 않는다
-            analyzing = any(is_analyzing(s, evaluation_repo.latest_for_syllabus(session, s.id)) for s in syllabi)
+            analyzing = any(is_analyzing(s, latest[s.id]) for s in syllabi)
             if not analyzing:
                 todos.append(Todo("action", tr("학사처에 심사 요청하기"), f"{base}#submit"))
     return Readiness(request, done, total, todos, analyzing)

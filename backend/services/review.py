@@ -124,11 +124,9 @@ def queue(
     institution_id = ensure_evaluator(evaluator)
     raw = policy_service.review_queue(session, institution_id)
     courses = catalog_repo.courses_by_ids(session, [e.candidate_course_id for e, _, _ in raw if e.candidate_course_id])
-    materials = material_repo.for_syllabi(session, [s.id for _, s, _ in raw])
     open_by_syllabus: dict[int, int] = {}
-    for m in materials:
-        if m.status == "open":
-            open_by_syllabus[m.syllabus_id] = open_by_syllabus.get(m.syllabus_id, 0) + 1
+    for m in material_repo.waiting(session, [s.id for _, s, _ in raw]):
+        open_by_syllabus[m.syllabus_id] = open_by_syllabus.get(m.syllabus_id, 0) + 1
     rows: list[QueueRow] = []
     for evaluation, syllabus, request in raw:
         course = courses.get(evaluation.candidate_course_id) if evaluation.candidate_course_id else None

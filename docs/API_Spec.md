@@ -72,14 +72,14 @@ CreditBridge AI는 서버가 화면을 그려 보내는 앱이다 (FastAPI + Jin
 | S2 | GET | `/student/transcript` | 학생 | – | HTML (계정 성적표 상태·과목 줄·인정 최저 성적 미달 표시). 성적표를 읽는 동안 P02·P26이 4초마다 부르면(`HX-Request`) 204, 끝났으면 204 + `HX-Refresh: true` | P26 | FR-02 |
 | S2-1 | POST | `/student/requests/{id}/delete` | 학생(본인) | `csrf_token` | 303→`/student` / 303→S3 + 빨강 플래시(서류가 있거나 제출한 요청) | P02·P03 | FR-15 |
 | S3 | GET | `/student/requests/{id}` | 학생(본인) | `show`(all·approved·supplement·review), `tuition`, `degree` | HTML. 분석하는 동안 화면이 4초마다 부르면(`HX-Request`) 과목 목록 조각, 모두 끝났으면 204 + `HX-Refresh: true` | P03 | FR-01·02·15·21 |
-| S4 | POST | `/student/requests/{id}/syllabi` | 학생(본인) | `files[]`(최대 30), `csrf_token` | 303→S3 | P03 | FR-01 |
+| S4 | POST | `/student/requests/{id}/syllabi` | 학생(본인) | `files[]`(최대 30), `csrf_token` | 303→S3. 과목 요청은 한 건만 받되, 끝내 분석하지 못한 파일은 새 파일로 바꾼다(이전 파일은 지움) | P03 | FR-01 |
 | S5 | POST | `/student/transcript` | 학생 | `file`, `csrf_token` | 303→S1(처음) 또는 S2. 작업 큐가 과목 줄을 뽑아 성적 C 이상 과목마다 요청을 만들고(이미 있으면 아직 제출하지 않은 요청만 새 값으로), 예전 방식 초안에는 과목 목록을 복사 | P26 | FR-02·13 |
 | S6 | POST | `/student/requests/{id}/entries/{entry_id}` | 학생(본인) | `syllabus_id`(빈 값=연결 안 함), `csrf_token` | 303→S3`#transcript` (예전 방식 여러 과목 요청, 제출 뒤에는 바꿀 수 없음) | P03 | FR-02 |
-| S7 | POST | `/student/requests/{id}/submit` | 학생(본인) | `csrf_token` | 303→S3. 정보가 충분한 과목(분석 완료·정보 부족 아님·대응 과목 있음·열린 보완 요청 없음)은 이때 학과 교수에게 자동 배정 | P03 | FR-18·21 |
+| S7 | POST | `/student/requests/{id}/submit` | 학생(본인) | `csrf_token` | 303→S3. 정보가 충분한 과목(분석 완료·정보 부족 아님·대응 과목 있음·열린 보완 요청 없음)은 이때 학과 교수에게 자동 배정. 분석 중이거나 심사할 결과가 하나도 없으면 거절 | P03 | FR-18·21 |
 | S8 | POST | `/student/requests/{id}/delete-documents` | 학생(본인) | `csrf_token` | 303→S3 | P03 | FR-13 |
-| S9 | GET | `/student/syllabi/{id}` | 학생(본인) | – | 303→그 강의계획서의 최신 분석(S10) | P03 | – |
+| S9 | GET | `/student/syllabi/{id}` | 학생(본인) | – | 303→그 강의계획서의 최신 분석(S10). 글자를 읽지 못해 결과가 없으면 이유와 함께 303→S3`#upload` | P03 | – |
 | S10 | GET | `/student/evaluations/{id}` | 학생(본인) | – | HTML (새 결과 알림 읽음 처리). AI가 비교하는 동안 화면이 4초마다 부르면(`HX-Request`) 204, 끝났으면 204 + `HX-Refresh: true` | P04 | FR-05~08·22·25 |
-| S11 | POST | `/student/syllabi/{id}/supplement` | 학생(본인) | `file`, `csrf_token` | 303→S3 | P04 | FR-22 |
+| S11 | POST | `/student/syllabi/{id}/supplement` | 학생(본인) | `file`, `csrf_token` | 303→S3 (재분석은 작업 큐). 심사를 요청한 뒤에는 보완 요청이 열려 있거나, 먼저 올린 자료로 다시 분석하지 못했거나, 진위 확인을 기다릴 때만 받음(`student.supplement_block`). 보완 요청은 자료를 읽었을 때 처리됨 | P04 | FR-22 |
 | S12 | GET | `/student/evaluations/{id}/appeal` | 학생(본인) | – | HTML | P22 | FR-23 |
 | S13 | POST | `/student/evaluations/{id}/appeal` | 학생(본인) | `reason`(20~3000자), `files[]`(최대 3), `csrf_token` | 303→S14 / 422 | P22 | FR-23 |
 | S14 | GET | `/student/appeals` | 학생 | – | HTML (새 이의 결과 읽음 처리) | P21 | FR-23 |

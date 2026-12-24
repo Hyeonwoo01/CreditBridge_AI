@@ -9,8 +9,9 @@
 {% include "partials/history.html" %}
 {% include "partials/notes.html" %}
 
-{# 다시 분석하는 동안에는 아래 처리를 서버가 받지 않으므로 보여 주지 않는다 (내부 메모는 남길 수 있다) #}
-{% if not v.analyzing %}
+{# 다시 분석하는 중이거나 분석에 실패했으면 아래 처리를 서버가 받지 않으므로 보여 주지 않는다 (내부 메모는 남길 수 있고,
+   실패했으면 자료를 대신 다시 올릴 수 있다) #}
+{% if v.actionable %}
 {# 증거 상태 (리뷰 v3 P0-5): 심사관이 출처·진위·적용 학기를 확인 방법과 함께 정한다. 의심은 자동 불인정이 아니라 판정 보류 #}
 <form id="evidence-status" method="post" action="/review/evaluations/{{ v.evaluation.id }}/evidence-status" class="card mt-6 grid scroll-mt-20 gap-3 md:grid-cols-2">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -45,8 +46,9 @@
   {% if not assign.professors %}<p class="text-sm text-reject">{{ _("우리 기관에 활성 교수 계정이 없어요. 기관 관리자에게 교수 계정을 요청해 주세요.") }}</p>{% endif %}
 </form>
 {% endif %}
-{% if not v.decision %}{% include "partials/material_request_form.html" %}{% if v.evaluation.is_latest %}{% include "partials/staff_supplement_form.html" %}{% endif %}{% endif %}
+{% if not v.decision %}{% include "partials/material_request_form.html" %}{% endif %}
 {% endif %}
+{% if not v.analyzing and not v.decision and v.evaluation.is_latest %}{% include "partials/staff_supplement_form.html" %}{% endif %}
 <section class="mt-10 grid gap-2 text-sm">
   <h2 class="section-title">{{ _("처리 기록") }}</h2>
   <p>{{ _("담당 교수: {reviewer}", reviewer=(v.reviewer.name if v.reviewer else _('미배정'))) }}{% if v.assignment %} {{ _("· 배정 {time}", time=(time(v.assignment.assigned_at))) }}{% endif %}</p>

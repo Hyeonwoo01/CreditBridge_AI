@@ -5,8 +5,8 @@
 <p class="mb-4 text-sm text-muted"><a class="underline" href="/student/requests/{{ v.request.id }}">{{ _("← 과목 목록") }}</a></p>
 {% include "partials/evaluation.html" %}
 
-{% if not v.decision and v.syllabus.status == 'ready' and (v.open_materials or (v.request.status == 'draft' and v.evaluation.recommendation in ('insufficient', 'elective', 'none'))) %}
-<form method="post" action="/student/syllabi/{{ v.syllabus.id }}/supplement" enctype="multipart/form-data" class="mt-8 grid gap-3 dropzone {{ 'border-elective/40' if v.open_materials else 'border-muted' }}">
+{% if v.wants_supplement %}
+<form id="supplement" method="post" action="/student/syllabi/{{ v.syllabus.id }}/supplement" enctype="multipart/form-data" class="mt-8 grid scroll-mt-20 gap-3 dropzone {{ 'border-elective/40' if v.open_materials else 'border-muted' }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <span class="font-semibold">{{ _('요청받은 보완 자료 제출') if v.open_materials else _('보완 자료 올리고 다시 분석') }}</span>
   <span class="text-sm text-muted">{% if v.open_materials %}{{ _("학사처·교수가 요청한 자료를 올리면 원문에 덧붙여 다시 분석하고, 심사는 같은 교수에게 이어져요.") }}{% else %}{{ _("주차별 상세 계획, 교재 목차, 시험지 등을 올리면 원문에 덧붙여 다시 분석해요.") }}{% endif %} {{ _("이전 결과는 기록으로 남아요.") }}</span>

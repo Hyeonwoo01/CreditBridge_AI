@@ -1,6 +1,7 @@
 """보완 자료 요청 (FR-22): 심사관·배정 교수가 정보 부족 건에 필요한 자료를 지정해 학생에게 요청한다.
 
-학생이 보완 자료를 올리면 요청은 처리됨으로 바뀌고, 다시 분석한 결과에 진행 중인 교수 배정이 그대로 이어진다.
+올라온 보완 자료를 실제로 읽으면 요청은 처리됨으로 바뀌고, 다시 분석한 결과에 진행 중인 교수 배정이 그대로 이어진다.
+읽지 못하면 요청이 열린 채로 남아, 교직원이 다시 요청하지 않아도 바로 다시 올릴 수 있다.
 """
 
 from sqlalchemy.orm import Session
@@ -18,7 +19,7 @@ from backend.repositories import requests as request_repo
 from backend.repositories import syllabi as syllabus_repo
 from backend.repositories import users as user_repo
 from backend.security.permissions import ensure_can_view_evaluation
-from backend.services import audit, case_state, notifications
+from backend.services import audit, case_state, evidence_status, notifications
 
 # 요청 화면에서 고를 수 있는 기본 항목. 분석이 제안한 자료(missing_materials)와 함께 보여준다
 STANDARD_ITEMS = [
@@ -80,31 +81,41 @@ def request_materials(
     return material
 
 
-def mark_fulfilled(session: Session, actor: User, syllabus: Syllabus) -> list[MaterialRequest]:
-    """보완 자료가 올라왔을 때(학생 본인 또는 심사관 대신) 열려 있는 요청을 모두 처리됨으로 바꾸고 요청자에게 알린다.
-    커밋은 호출자가 한다."""
+def mark_fulfilled(session: Session, actor: User | None, syllabus: Syllabus) -> None:
+    """올라온 보완 자료를 읽었을 때, 열려 있는 요청을 모두 처리됨으로 바꾸고 자료를 기다리던 사람에게 알린다.
+    actor는 자료를 올린 사람(학생 본인 또는 대신 올린 심사관). 커밋은 호출자가 한다."""
     open_requests = material_repo.open_for_syllabus(session, syllabus.id)
+    waiting_for = {m.requested_by: m.course_evaluation_id for m in open_requests}
+    latest = evaluation_repo.latest_for_syllabus(session, syllabus.id)
+    if syllabus.authenticity in evidence_status.HOLD and syllabus.verified_by and latest is not None:
+        # 진위를 확인하려고 공식 자료를 기다리는 심사관. 학생에게 안내만 보냈으므로 열린 요청이 없을 수 있다
+        waiting_for.setdefault(syllabus.verified_by, latest.id)
+    message = N_("{course} 보완 자료가 도착했어요. 다시 분석한 결과를 확인해 주세요.").format(course=_course(syllabus))
+    for user_id, evaluation_id in waiting_for.items():
+        user = _user(session, user_id)
+        if user is not None:
+            notifications.notify(session, [user], "material.fulfilled", message, _case_link(user, evaluation_id))
     for m in open_requests:
         m.status = MaterialRequestStatus.FULFILLED
         m.fulfilled_at = utcnow()
-        requester = _user(session, m.requested_by)
-        if requester is not None:
-            link = (
-                f"/professor/evaluations/{m.course_evaluation_id}"
-                if requester.role == Role.PROFESSOR
-                else f"/review/evaluations/{m.course_evaluation_id}"
-            )
-            notifications.notify(
-                session,
-                [requester],
-                "material.fulfilled",
-                N_("{course} 보완 자료가 도착했어요. 다시 분석한 결과를 확인해 주세요.").format(
-                    course=_course(syllabus)
-                ),
-                link,
-            )
         audit.record(session, actor, "material.fulfilled", "material_request", str(m.id))
-    return open_requests
+
+
+def notify_failed(session: Session, syllabus_id: int, uploaded_by: int | None) -> None:
+    """올린 보완 자료로 끝내 다시 분석하지 못했을 때, 올린 사람(모르면 학생)에게 다시 올려야 한다고 알린다."""
+    syllabus = syllabus_repo.get(session, syllabus_id)
+    latest = evaluation_repo.latest_for_syllabus(session, syllabus_id)
+    if syllabus is None or latest is None or case_state.failure_reason(syllabus, latest) is None:
+        return
+    user_id = uploaded_by or syllabus.owner_id
+    user = _user(session, user_id) if user_id else None
+    if user is None:
+        return
+    message = N_("{course} 보완 자료로 다시 분석하지 못했어요. 과목 화면에서 이유를 확인하고 다시 올려 주세요.").format(
+        course=_course(syllabus)
+    )
+    notifications.notify(session, [user], "material.failed", message, _case_link(user, latest.id))
+    session.commit()
 
 
 def open_for_syllabus(session: Session, syllabus_id: int) -> list[MaterialRequest]:
@@ -113,6 +124,17 @@ def open_for_syllabus(session: Session, syllabus_id: int) -> list[MaterialReques
 
 def for_syllabi(session: Session, syllabus_ids: list[int]) -> list[MaterialRequest]:
     return material_repo.for_syllabi(session, syllabus_ids)
+
+
+def waiting(session: Session, syllabus_ids: list[int]) -> list[MaterialRequest]:
+    """학생이 아직 내야 하는 요청 (올린 자료를 읽는 중이거나 이미 판정된 과목은 빼고)."""
+    return material_repo.waiting(session, syllabus_ids)
+
+
+def _case_link(user: User, evaluation_id: int) -> str:
+    """그 사람이 심사 건을 여는 화면."""
+    area = {Role.STUDENT: "student", Role.PROFESSOR: "professor"}.get(Role(user.role), "review")
+    return f"/{area}/evaluations/{evaluation_id}"
 
 
 def _course(syllabus: Syllabus) -> str:

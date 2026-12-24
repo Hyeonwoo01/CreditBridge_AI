@@ -3,14 +3,15 @@
 {# 정보가 빽빽한 화면은 넓은 작업 폭(docs/DESIGN.md: 워크스페이스 확장형) #}
 {% block width %}max-w-[1440px]{% endblock %}
 {% block content %}
-{# 다시 분석하는 동안에는 판정을 받지 않으므로 판정 폼을 보여 주지 않는다. 오류로 다시 그린 화면(form)은 적은 내용을 그대로 보여 준다 #}
-{% set deciding = (not v.decision or v.awaiting_redecision) and (not v.analyzing or form) %}
+{# 다시 분석하는 중이거나 분석에 실패했으면 판정을 받지 않으므로 판정 폼을 보여 주지 않는다. 오류로 다시 그린 화면(form)은 적은
+   내용을 그대로 보여 준다 #}
+{% set deciding = (not v.decision or v.awaiting_redecision) and (v.actionable or form) %}
 <p class="mb-4 text-sm text-muted"><a class="underline" href="/professor">{{ _("← 배정된 심사") }}</a> · <span class="chip" data-case-state="{{ v.case_state }}">{{ _("상태: {state}", state=(v.case_state | case_state)) }}</span> · <a class="underline" href="/evaluations/{{ v.evaluation.id }}/report">{{ _("판정 근거 리포트") }}</a>{% if deciding %} · <a class="font-semibold text-primary underline" href="#decision">{{ _('재판정하기') if v.decision else _('판정하기') }} ↓</a>{% endif %}</p>
 {% include "partials/evaluation.html" %}
 {% include "partials/history.html" %}
 {% include "partials/notes.html" %}
 
-{% if not v.decision and not v.analyzing %}{% include "partials/material_request_form.html" %}{% endif %}
+{% if not v.decision and v.actionable %}{% include "partials/material_request_form.html" %}{% endif %}
 
 {% if deciding %}
 {% set f = form or {} %}

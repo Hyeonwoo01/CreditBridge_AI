@@ -31,11 +31,13 @@ from backend.models import (
     SyllabusChunk,
     TranscriptEntry,
     TransferRequest,
+    User,
 )
 from backend.models.enums import EvaluationStatus, Recommendation, RequestStatus, SyllabusStatus, TranscriptStatus
 from backend.repositories import catalog as catalog_repo
 from backend.repositories import decisions as decision_repo
 from backend.repositories import evaluations as evaluation_repo
+from backend.repositories import materials as material_repo
 from backend.repositories import requests as request_repo
 from backend.repositories import syllabi as syllabus_repo
 from backend.repositories import transcripts as transcript_repo
@@ -46,7 +48,7 @@ from backend.schemas.results import CandidateResult, EvaluationResult
 from backend.schemas.transcript import TranscriptExtraction
 from backend.schemas.transcription import PageTranscription
 from backend.security.masking import mask_pii
-from backend.services import jobs, scoring
+from backend.services import jobs, materials, scoring
 
 logger = logging.getLogger(__name__)
 
@@ -214,24 +216,39 @@ NOT_CONFIGURED = N_("AI 분석 설정(API 키)이 아직 없어 분석하지 못
 
 # 작업 시간 제한(backend/workers/celery_app.py)을 넘긴 분석. 같은 파일을 다시 올리면 다시 분석한다 (student.add_syllabi)
 TIMED_OUT = N_("분석이 너무 오래 걸려 멈췄어요. 같은 파일을 다시 올리면 다시 분석해요.")
+# 파일 저장소 연결 실패처럼 예상하지 못한 오류로 멈춘 분석
+STOPPED = N_("분석하는 중에 문제가 생겨 멈췄어요. 같은 파일을 다시 올리면 다시 분석해요.")
 # worker가 다시 시작돼 같은 강의계획서를 다시 분석할 때, 중간에 끊긴 이전 분석에 남기는 표시
 INTERRUPTED = N_("분석이 중간에 끊겨 다시 분석했어요.")
 
 
-def mark_timed_out(session: Session, syllabus_id: int) -> None:
-    """시간 제한에 걸린 작업: '분석 중'에 멈추지 않도록 강의계획서·진행 중 분석을 실패로 표시한다."""
+def mark_stopped(session: Session, syllabus_id: int, message: str) -> None:
+    """시간 제한(TIMED_OUT)이나 예상하지 못한 오류(STOPPED)로 멈춘 작업: 강의계획서·진행 중 분석을 실패로 표시한다.
+    그대로 두면 화면이 '분석 중'에 멈추고, 학생이 파일을 다시 올릴 수도 없다."""
     session.rollback()
     syllabus = syllabus_repo.get(session, syllabus_id)
     if syllabus is None:
         return
     if syllabus.status in (SyllabusStatus.UPLOADED, SyllabusStatus.PROCESSING):
         syllabus.status = SyllabusStatus.FAILED
-        syllabus.error_message = TIMED_OUT
+        syllabus.error_message = message
     for evaluation in evaluation_repo.running_for_syllabus(session, syllabus_id):
         evaluation.status = EvaluationStatus.FAILED
-        evaluation.error_message = TIMED_OUT
+        evaluation.error_message = message
     session.commit()
-    logger.warning("analysis timed out", extra={"syllabus_id": syllabus_id})
+    logger.warning("analysis stopped", extra={"syllabus_id": syllabus_id, "timed_out": message == TIMED_OUT})
+
+
+def mark_retrying(session: Session, syllabus_id: int) -> None:
+    """잠시 뒤 자동으로 다시 시도할 분석: 방금 남긴 실패 표시를 '분석 중'으로 되돌린다. 그대로 두면 곧 다시 시도할
+    파일을 학생이 다시 올리고, 화면은 끝난 줄 알고 새 결과를 기다리지 않는다."""
+    syllabus = syllabus_repo.get(session, syllabus_id)
+    latest = evaluation_repo.latest_for_syllabus(session, syllabus_id)
+    if syllabus is not None and syllabus.status == SyllabusStatus.FAILED:
+        syllabus.status, syllabus.error_message = SyllabusStatus.UPLOADED, None
+    elif latest is not None and latest.status == EvaluationStatus.FAILED:  # 글자는 읽었고 AI 비교만 실패했다
+        latest.status, latest.error_message = EvaluationStatus.QUEUED, None
+    session.commit()
 
 
 def _not_configured(exc: LLMError) -> bool:
@@ -241,29 +258,64 @@ def _not_configured(exc: LLMError) -> bool:
     return False
 
 
-def process_syllabus(session: Session, syllabus_id: int, *, llm: LLMClient, storage: ObjectStorage) -> None:
+def _mark_failed(session: Session, syllabus: Syllabus, exc: LLMError, message: str) -> None:
+    """문서를 읽거나 정리하지 못했다. 이번에 바꾸던 것은 모두 되돌리고 실패로 표시한다."""
+    jobs.note_error(exc)  # 작업 기록에 오류 종류를 남긴다 (리뷰 v3 P1-3)
+    session.rollback()
+    syllabus.status = SyllabusStatus.FAILED
+    syllabus.error_message = NOT_CONFIGURED if _not_configured(exc) else message
+    session.commit()
+    logger.warning("syllabus processing failed", extra={"syllabus_id": syllabus.id, "error": type(exc).__name__})
+
+
+@dataclass(frozen=True)
+class Supplement:
+    """글자를 읽은 보완 자료."""
+
+    filename: str
+    text: str
+    data: bytes
+    uploaded_by: User | None  # 올린 사람 (학생 본인 또는 대신 올린 심사관)
+
+
+def process_syllabus(
+    session: Session,
+    syllabus_id: int,
+    *,
+    llm: LLMClient,
+    storage: ObjectStorage,
+    supplement: Supplement | None = None,
+) -> None:
+    """글자를 읽어 정리하고 대상 과목과 비교한다. supplement가 있으면 원문 뒤에 덧붙여 다시 정리한다.
+    앞부분 위치가 그대로라 이전 분석의 근거 구절도 유효하다. 덧붙인 글의 머리줄은 versions.SUPPLEMENT_MARK가 찾는다."""
     syllabus = syllabus_repo.get(session, syllabus_id)
     if syllabus is None or syllabus.status == SyllabusStatus.DELETED:
         return
     syllabus.status = SyllabusStatus.PROCESSING
     session.commit()
     try:
+        # 이미 원문에 있는 글이면(AI 비교만 실패해 같은 파일을 다시 올린 때) 두 번 붙이지 않는다.
+        # 페이지 위치표는 원본 파일 것 그대로라 덧붙인 보완 자료 구절에는 페이지 링크가 없다
+        if supplement is not None and supplement.text.strip() not in syllabus.raw_text:
+            syllabus.raw_text += f"\n\n[보완 자료: {supplement.filename}]\n{supplement.text}"
         if syllabus.raw_text or not _reuse_extraction(session, syllabus):
             _extract(session, syllabus, llm, storage)
+        if supplement is not None:
+            # 원본이 바뀌었으므로 내용 해시도 새로 만든다 (이전 해시 + 보완 파일)
+            syllabus.content_hash = content_hash(syllabus.content_hash.encode(), supplement.data)
+            materials.mark_fulfilled(session, supplement.uploaded_by, syllabus)
         syllabus.status = SyllabusStatus.READY
         syllabus.error_message = None
         session.commit()
     except LLMError as exc:
-        jobs.note_error(exc)  # 작업 기록에 오류 종류를 남긴다 (리뷰 v3 P1-3)
-        session.rollback()
-        syllabus.status = SyllabusStatus.FAILED
-        syllabus.error_message = (
-            NOT_CONFIGURED
-            if _not_configured(exc)
-            else N_("문서를 분석하지 못했어요. 글자를 읽을 수 있는 PDF나 이미지인지 확인한 뒤 다시 올려 주세요.")
+        _mark_failed(
+            session,
+            syllabus,
+            exc,
+            N_("문서를 분석하지 못했어요. 글자를 읽을 수 있는 PDF나 이미지인지 확인한 뒤 다시 올려 주세요.")
+            if supplement is None
+            else N_("보완 자료를 분석하지 못했어요. 글자를 읽을 수 있는 PDF나 이미지인지 확인한 뒤 다시 올려 주세요."),
         )
-        session.commit()
-        logger.warning("syllabus processing failed", extra={"syllabus_id": syllabus_id, "error": type(exc).__name__})
         return
 
     if syllabus.transfer_request_id is not None:
@@ -272,28 +324,45 @@ def process_syllabus(session: Session, syllabus_id: int, *, llm: LLMClient, stor
 
 
 def add_supplement(
-    session: Session, syllabus_id: int, file_key: str, *, llm: LLMClient, storage: ObjectStorage
+    session: Session,
+    syllabus_id: int,
+    file_key: str,
+    uploaded_by: int | None = None,
+    *,
+    llm: LLMClient,
+    storage: ObjectStorage,
 ) -> None:
-    """보완 자료를 원문 뒤에 덧붙이고 다시 분석한다. 앞부분 위치가 그대로라 이전 분석의 근거 구절도 유효하다."""
+    """올린 보완 자료를 읽어 원문에 덧붙이고 다시 분석한다.
+
+    자료를 읽고 정리까지 끝났을 때만 원문을 바꾸고 보완 요청을 처리됨으로 돌린다. 실패하면 모두 전 그대로 남아,
+    교직원이 다시 요청하지 않아도 바로 다시 올릴 수 있다 (student.supplement_block)."""
     syllabus = syllabus_repo.get(session, syllabus_id)
-    if syllabus is None:
+    newest = material_repo.latest_file(session, syllabus_id)
+    if syllabus is None or newest is None or newest.file_key != file_key:
+        return  # 그사이 문서를 지웠거나 새 자료를 올렸다 (실패한 작업을 운영자가 뒤늦게 다시 처리할 때)
+    before = evaluation_repo.latest_for_syllabus(session, syllabus_id)
+    if before is not None and decision_repo.for_evaluation(session, before.id) is not None:
+        # 그사이 판정이 났다. 새 분석을 만들면 판정한 과목이 다시 심사를 기다리게 되므로 판정한 분석을 그대로 둔다
+        syllabus.status, syllabus.error_message = SyllabusStatus.READY, None
+        session.commit()
+        return
+    if syllabus.status == SyllabusStatus.READY:
+        # 올릴 때 UPLOADED로 바꿨으므로, 앞선 시도에서 이 자료를 이미 읽었고 AI 비교만 실패했다. 비교만 다시 한다
+        evaluate_syllabus(session, syllabus_id, llm=llm)
         return
     filename = file_key.rsplit("/", 1)[-1]
     try:
-        text = document_to_text(llm, storage.get(file_key), filename).text
-    except LLMError as exc:  # 스캔본 보완 자료는 AI로 전사한다
-        jobs.note_error(exc)  # 작업 기록에 오류 종류를 남긴다 (리뷰 v3 P1-3)
-        syllabus.status = SyllabusStatus.FAILED
-        syllabus.error_message = (
-            NOT_CONFIGURED if _not_configured(exc) else N_("보완 자료에서 글자를 읽지 못했어요. 다시 올려 주세요.")
-        )
-        session.commit()
-        logger.warning("supplement failed", extra={"syllabus_id": syllabus_id, "error": type(exc).__name__})
+        data = storage.get(file_key)
+        text = document_to_text(llm, data, filename).text  # 스캔본은 AI로 전사한다
+        if not text.strip():
+            raise LLMError("supplement has no readable text")
+    except LLMError as exc:
+        _mark_failed(session, syllabus, exc, N_("보완 자료에서 글자를 읽지 못했어요. 다시 올려 주세요."))
         return
-    # 페이지 위치표는 원본 파일 것 그대로라 덧붙인 보완 자료 구절에는 페이지 링크가 없다
-    syllabus.raw_text = f"{syllabus.raw_text}\n\n[보완 자료: {filename}]\n{text}"
-    session.commit()
-    process_syllabus(session, syllabus_id, llm=llm, storage=storage)
+    uploader = user_repo.get_by_id(session, uploaded_by) if uploaded_by else None
+    process_syllabus(
+        session, syllabus_id, llm=llm, storage=storage, supplement=Supplement(filename, text, data, uploader)
+    )
 
 
 # ---------- 과목 비교 ----------
@@ -503,7 +572,9 @@ def evaluate_syllabus(session: Session, syllabus_id: int, *, llm: LLMClient) -> 
         jobs.note_error(exc)  # 작업 기록에 오류 종류를 남긴다 (리뷰 v3 P1-3)
         evaluation.status = EvaluationStatus.FAILED
         evaluation.error_message = (
-            NOT_CONFIGURED if _not_configured(exc) else N_("AI 분석에 실패했어요. 잠시 후 다시 분석을 요청해 주세요.")
+            NOT_CONFIGURED
+            if _not_configured(exc)
+            else N_("AI 분석에 실패했어요. 잠시 뒤 같은 파일을 다시 올리면 다시 분석해요.")
         )
         session.commit()
         logger.warning("evaluation failed", extra={"syllabus_id": syllabus_id, "error": type(exc).__name__})
@@ -748,10 +819,12 @@ def process_student_transcript(session: Session, student_id: int, *, llm: LLMCli
         relink_transcript(session, request.id)
 
 
-def mark_transcript_timed_out(session: Session, student_id: int) -> None:
+def mark_transcript_stopped(session: Session, student_id: int) -> None:
+    """시간 제한이나 예상하지 못한 오류로 멈춘 성적표 읽기: 다시 올릴 수 있게 실패로 표시한다."""
     session.rollback()
     transcript = transcript_repo.for_student(session, student_id)
     if transcript is not None and transcript.status == TranscriptStatus.PROCESSING:
         transcript.status = TranscriptStatus.FAILED
         transcript.error_message = TRANSCRIPT_FAILED
         session.commit()
+        logger.warning("transcript processing stopped", extra={"student_id": student_id})

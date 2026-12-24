@@ -3,11 +3,12 @@
   {% for row in view.visible_rows %}
   {% set ev = row.evaluation %}
   {% set cov = ev.coverage if ev and ev.coverage is not none and row.candidate_code and ev.recommendation != 'insufficient' else none %}
+  {% set lacking = row.group == 'supplement' and ev and not row.analyzing and not row.decision %}
   <article class="card grid gap-4 p-5 {{ 'border-elective/50' if row.group == 'supplement' else '' }}">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div class="grid min-w-0 gap-1">
         <div class="flex flex-wrap items-center gap-2">
-          {% if row.syllabus.status == 'failed' %}
+          {% if row.failure is not none %}
             <span class="badge text-reject">{{ _("분석 실패") }}</span>
           {% elif row.analyzing %}
             <span class="badge"><span class="size-3 animate-spin rounded-full border-2 border-primary/20 border-t-primary"></span>{{ _("AI 분석 중") }}</span>
@@ -37,7 +38,11 @@
     </div>
 
     {% if row.combined_into is not none %}<p class="text-sm text-muted">{{ _("이 과목의 학점 {credits}이(가) 다른 출신 과목과 함께 하나의 과목으로 인정됐어요. 같은 학점을 두 번 쓰지 않아요.", credits=('%g' | format(row.allocated or 0))) }}</p>{% endif %}
-    {% if row.syllabus.status == 'failed' %}<p class="text-sm text-reject">{{ row.syllabus.error_message | t }}</p>{% endif %}
+    {% if row.failure is not none %}
+    <p class="text-sm text-reject">{{ row.failure | t }}
+      {% if row.needs_syllabus and view.accepts_syllabus %}<a href="#upload" class="underline">{{ _("강의계획서 다시 올리기") }}</a>
+      {% elif row.can_supplement and ev and not lacking %}<a href="/student/syllabi/{{ row.syllabus.id }}#supplement" class="underline">{{ _("보완 자료 다시 올리기") }}</a>{% endif %}</p>
+    {% endif %}
     {% if row.grade_failed and not row.decision %}<p class="text-sm text-reject">{{ _("성적이 학칙의 인정 최저 성적에 못 미쳐 인정 대상이 아니에요. 학과 교수 심사 없이 제외되고 예상 인정 학점에도 넣지 않아요.") }}</p>{% endif %}
 
     {% if row.candidate_code %}
@@ -56,7 +61,7 @@
     {% if cov is not none %}<span class="meter" aria-hidden="true"><span style="width: {{ (cov * 100) | round | int }}%"></span></span>{% endif %}
     {% endif %}
 
-    {% if row.group == 'supplement' and ev %}
+    {% if lacking %}
     {% set r = ev.coverage_json or {} %}
     <div class="grid gap-3 rounded-md border border-elective/40 bg-elective-subtle p-4 text-sm">
       <p class="font-semibold text-elective">{{ _("정보 부족 진단") }}</p>
@@ -68,7 +73,11 @@
       {% if r.missing_concepts %}<p>{{ _("확인되지 않은 개념: {missing_concepts}", missing_concepts=(r.missing_concepts | join(', '))) }}</p>{% endif %}
       {% if r.missing_materials and not row.open_materials %}<p>{{ _("있으면 좋은 자료: {missing_materials}", missing_materials=(r | ai_list('missing_materials') | join(', '))) }}</p>{% endif %}
       {% if not row.open_materials and not r.missing_concepts and not r.missing_materials %}<p>{{ _("강의계획서만으로는 비교할 정보가 부족해요.") }}</p>{% endif %}
-      <a href="/student/evaluations/{{ ev.id }}" class="btn-primary btn-sm justify-self-start">{{ _("보완 서류 제출하기") }}</a>
+      {% if row.can_supplement %}
+      <a href="/student/evaluations/{{ ev.id }}#supplement" class="btn-primary btn-sm justify-self-start">{{ _("보완 서류 제출하기") }}</a>
+      {% else %}
+      <p class="text-muted">{{ _("학사처나 교수가 자료를 요청하면 여기에서 바로 올릴 수 있어요.") }}</p>
+      {% endif %}
     </div>
     {% endif %}
 

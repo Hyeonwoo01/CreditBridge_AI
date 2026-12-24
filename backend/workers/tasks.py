@@ -4,14 +4,15 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from celery.exceptions import SoftTimeLimitExceeded
+from celery.exceptions import OperationalError, SoftTimeLimitExceeded
 from sqlalchemy.orm import Session
 
 from backend.ai.llm_client import get_llm
 from backend.db.session import SessionLocal
 from backend.documents.storage import get_storage
 from backend.errors import LLMError
-from backend.services import analysis, auth, institution_data, jobs, notifications, push, reminders
+from backend.models.enums import JobStatus
+from backend.services import analysis, auth, institution_data, jobs, materials, notifications, push, reminders
 from backend.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
@@ -29,25 +30,39 @@ def _tracked(
     subject: tuple[str, int],
     job_id: int | None,
     body: Callable[[], object],
-    on_timeout: Callable[[], object],
+    on_stop: Callable[[str], object],
     retry_args: tuple[Any, ...],
+    on_retry: Callable[[], object] = lambda: None,
+    on_failure: Callable[[], object] = lambda: None,
 ) -> None:
-    """작업 기록(리뷰 v3 P1-3)과 함께 실행한다. 시간 제한(celery_app.TASK_SOFT_LIMIT)에 걸리면 실패로 표시하고
-    (그대로 두면 화면이 '분석 중'에 멈춘다), 일시 오류면 같은 작업 기록으로 간격을 두고 다시 넣는다."""
+    """작업 기록(리뷰 v3 P1-3)과 함께 실행한다. 시간 제한(celery_app.TASK_SOFT_LIMIT)이나 예상하지 못한 오류로 멈추면
+    on_stop으로 실패를 표시하고(그대로 두면 화면이 '분석 중'에 멈춘다), 일시 오류면 on_retry 뒤 같은 작업 기록으로
+    간격을 두고 다시 넣는다. 더는 다시 시도하지 않는 실패면 on_failure를 부른다."""
     job = jobs.start(session, task.name, subject[0], subject[1], job_id, list(retry_args))
     timed_out = False
     try:
         body()
     except SoftTimeLimitExceeded:
         timed_out = True
-        on_timeout()
+        on_stop(analysis.TIMED_OUT)
     except Exception as exc:
         jobs.note_error(exc)
         jobs.finish(session, job)
+        on_stop(analysis.STOPPED)
+        on_failure()
+        _deliver(session)
         raise
     delay = jobs.finish(session, job, timed_out=timed_out)
     if delay is not None:
-        task.apply_async(args=retry_args, kwargs={"job_id": job.id}, countdown=delay)
+        on_retry()
+        try:
+            task.apply_async(args=retry_args, kwargs={"job_id": job.id}, countdown=delay)
+        except OperationalError:  # 작업 큐(Redis)가 끊겼다. '분석 중'에 멈추지 않게 실패로 돌려놓는다
+            on_stop(analysis.STOPPED)
+            on_failure()
+            raise
+    elif job.status != JobStatus.SUCCEEDED:
+        on_failure()
 
 
 @celery_app.task(name="syllabus.process")
@@ -59,23 +74,28 @@ def process_syllabus(syllabus_id: int, job_id: int | None = None) -> None:
             ("syllabus", syllabus_id),
             job_id,
             lambda: analysis.process_syllabus(session, syllabus_id, llm=get_llm(), storage=get_storage()),
-            lambda: analysis.mark_timed_out(session, syllabus_id),
+            lambda message: analysis.mark_stopped(session, syllabus_id, message),
             (syllabus_id,),
+            on_retry=lambda: analysis.mark_retrying(session, syllabus_id),
         )
         _deliver(session)
 
 
 @celery_app.task(name="syllabus.supplement")
-def add_supplement(syllabus_id: int, file_key: str, job_id: int | None = None) -> None:
+def add_supplement(syllabus_id: int, file_key: str, uploaded_by: int | None = None, job_id: int | None = None) -> None:
     with SessionLocal() as session:
         _tracked(
             add_supplement,
             session,
             ("syllabus", syllabus_id),
             job_id,
-            lambda: analysis.add_supplement(session, syllabus_id, file_key, llm=get_llm(), storage=get_storage()),
-            lambda: analysis.mark_timed_out(session, syllabus_id),
-            (syllabus_id, file_key),
+            lambda: analysis.add_supplement(
+                session, syllabus_id, file_key, uploaded_by, llm=get_llm(), storage=get_storage()
+            ),
+            lambda message: analysis.mark_stopped(session, syllabus_id, message),
+            (syllabus_id, file_key, uploaded_by),
+            on_retry=lambda: analysis.mark_retrying(session, syllabus_id),
+            on_failure=lambda: materials.notify_failed(session, syllabus_id, uploaded_by),
         )
         _deliver(session)
 
@@ -89,8 +109,9 @@ def evaluate_syllabus(syllabus_id: int, job_id: int | None = None) -> None:
             ("syllabus", syllabus_id),
             job_id,
             lambda: analysis.evaluate_syllabus(session, syllabus_id, llm=get_llm()),
-            lambda: analysis.mark_timed_out(session, syllabus_id),
+            lambda message: analysis.mark_stopped(session, syllabus_id, message),
             (syllabus_id,),
+            on_retry=lambda: analysis.mark_retrying(session, syllabus_id),
         )
         _deliver(session)
 
@@ -106,12 +127,16 @@ def process_student_transcript(student_id: int, job_id: int | None = None) -> No
                 "transcript processing failed", extra={"student_id": student_id, "error": type(exc).__name__}
             )
 
-    def timeout() -> None:
-        analysis.mark_transcript_timed_out(session, student_id)
-        logger.warning("transcript processing timed out", extra={"student_id": student_id})
-
     with SessionLocal() as session:
-        _tracked(process_student_transcript, session, ("student", student_id), job_id, body, timeout, (student_id,))
+        _tracked(
+            process_student_transcript,
+            session,
+            ("student", student_id),
+            job_id,
+            body,
+            lambda _: analysis.mark_transcript_stopped(session, student_id),
+            (student_id,),
+        )
 
 
 @celery_app.task(name="notifications.deliver")
@@ -132,7 +157,7 @@ def process_reference(syllabus_id: int, course_id: int, job_id: int | None = Non
             lambda: institution_data.process_reference(
                 session, syllabus_id, course_id, llm=get_llm(), storage=get_storage()
             ),
-            lambda: analysis.mark_timed_out(session, syllabus_id),  # 이전 기준 강의계획서는 그대로 쓴다
+            lambda message: analysis.mark_stopped(session, syllabus_id, message),  # 이전 기준 강의계획서는 그대로 쓴다
             (syllabus_id, course_id),
         )
 

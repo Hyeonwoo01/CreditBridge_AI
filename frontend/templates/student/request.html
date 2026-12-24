@@ -20,7 +20,8 @@
     <button class="btn-secondary btn-sm">{{ _("빈 요청 지우기") }}</button>
   </form>
   {% endif %}
-  {% if req.status == 'draft' and not (req.course_key and view.rows) %}<a href="#upload" class="btn-primary btn-sm"><svg class="size-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10 4v12M4 10h12" stroke-linecap="round"/></svg>{{ _("새 강의계획서 추가 업로드") }}</a>{% endif %}
+  {% set again = req.course_key and view.rows %}{# 분석하지 못한 파일을 새 파일로 바꾸는 때 #}
+  {% if view.accepts_syllabus %}<a href="#upload" class="btn-primary btn-sm"><svg class="size-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10 4v12M4 10h12" stroke-linecap="round"/></svg>{{ _("강의계획서 다시 올리기") if again else _("새 강의계획서 추가 업로드") }}</a>{% endif %}
   </div>
 </header>
 
@@ -87,11 +88,12 @@
       {% include "partials/course_list.html" %}
     </section>
 
-    {% if req.status == 'draft' and not (req.course_key and view.rows) %}
+    {% if view.accepts_syllabus %}
     <section id="upload" class="grid scroll-mt-20 gap-4 md:grid-cols-2">
       <form method="post" action="/student/requests/{{ req.id }}/syllabi" enctype="multipart/form-data" class="grid gap-3 dropzone">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <span class="font-semibold">{{ _("이 과목의 강의계획서 올리기") if req.course_key else _("강의계획서 올리기") }}</span>
+        <span class="font-semibold">{{ _("이 과목의 강의계획서 다시 올리기") if again else (_("이 과목의 강의계획서 올리기") if req.course_key else _("강의계획서 올리기")) }}</span>
+        {% if again %}<span class="text-sm text-muted">{{ _("새 파일을 올리면 분석하지 못한 파일은 지우고 새 파일로 다시 분석해요.") }}</span>{% endif %}
         <span class="text-sm text-muted">{{ _("PDF 또는 스캔 이미지(JPG·PNG), 파일당 20MB") if req.course_key else _("PDF 또는 스캔 이미지(JPG·PNG), 여러 과목을 한 번에 (최대 30건, 파일당 20MB)") }}</span>
         <input type="file" name="files" {% if not req.course_key %}multiple {% endif %}required accept=".pdf,.jpg,.jpeg,.png" class="text-sm file:mr-3 file:rounded-full file:border-0 file:bg-parchment file:text-primary file:px-4 file:py-2 file:font-normal">
         <button class="btn-primary">{{ _("분석 시작") }}</button>
@@ -148,9 +150,10 @@
     <section class="card grid gap-4 p-5" aria-label="{{ _('심사 진행 현황') }}">
       <h2 class="font-semibold">{{ _("심사 진행 현황") }}</h2>
       {% set submitted = req.status in ('submitted', 'decided') %}
+      {% set failed = view.rows and not view.processing and not view.analysis_done %}
       {% set steps = [
         (_('서류 접수'), view.rows | length > 0, _('강의계획서 {n}건', n=view.rows | length) if view.rows else _('강의계획서를 올려 주세요')),
-        (_('AI 구조화·근거 추출'), view.analysis_done, _('과목별 개념·근거 구절 추출 완료') if view.analysis_done else (_('분석 중이에요') if view.processing else _('업로드 후 자동으로 시작돼요'))),
+        (_('AI 구조화·근거 추출'), view.analysis_done, _('과목별 개념·근거 구절 추출 완료') if view.analysis_done else (_('분석하지 못했어요. 파일을 다시 올려 주세요') if failed else (_('분석 중이에요') if view.processing else _('업로드 후 자동으로 시작돼요')))),
         (_('학과 교수 심사'), req.status == 'decided', _('{decided} / {total} 과목 판정', decided=view.decided_count, total=gc.all) if submitted else _('학사처에 심사를 요청하면 시작돼요')),
         (_('최종 확정'), req.status == 'decided', _('모든 과목 판정 완료') if req.status == 'decided' else _('교수 판정이 끝나면 확정돼요')),
       ] %}
@@ -164,7 +167,7 @@
           {% if not loop.last %}<span class="absolute top-6 bottom-0 left-[11px] w-px {{ 'bg-primary' if done else 'bg-hairline' }}" aria-hidden="true"></span>{% endif %}
           <span class="relative grid size-6 place-items-center rounded-full text-xs font-semibold {{ 'bg-primary text-white' if done else ('border-2 border-primary bg-white text-primary' if current else 'border border-hairline bg-white text-muted') }}">{% if done %}<svg class="size-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="m5 10 3.5 3.5L15 7" stroke-linecap="round" stroke-linejoin="round"/></svg>{% else %}{{ loop.index }}{% endif %}</span>
           <span class="grid gap-1">
-            <span class="text-sm {{ 'font-semibold' if done or current else 'text-muted' }}">{{ label }}{% if current %} <span class="text-xs font-normal text-primary">{{ _("진행 중") }}</span>{% endif %}</span>
+            <span class="text-sm {{ 'font-semibold' if done or current else 'text-muted' }}">{{ label }}{% if current and not failed %} <span class="text-xs font-normal text-primary">{{ _("진행 중") }}</span>{% endif %}</span>
             <span class="text-xs text-muted">{{ hint }}</span>
             {% if loop.index0 == 2 and submitted and gc.all %}<span class="meter mt-1"><span style="width: {{ (view.decided_count / gc.all * 100) | round | int }}%"></span></span>{% endif %}
           </span>
@@ -174,7 +177,7 @@
       {% if req.status == 'draft' %}
       <form id="submit" method="post" action="/student/requests/{{ req.id }}/submit" class="scroll-mt-20">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button class="btn-primary w-full" {% if view.processing or not view.rows %}disabled{% endif %}>{{ _("학사처에 심사 요청") }}</button>
+        <button class="btn-primary w-full" {% if not view.analysis_done %}disabled{% endif %}>{{ _("학사처에 심사 요청") }}</button>
       </form>
       {% endif %}
     </section>

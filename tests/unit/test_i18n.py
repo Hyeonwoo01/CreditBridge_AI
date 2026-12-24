@@ -36,7 +36,7 @@ def test_stored_korean_text_is_translated_for_display() -> None:
         assert translate_stored("MATH 101 판정 결과가 확정됐어요: 직접 인정") == (
             "The decision for MATH 101 is final: Direct credit"
         )
-        assert translate_stored("AI 분석에 실패했어요. 잠시 후 다시 분석을 요청해 주세요.").startswith(
+        assert translate_stored("AI 분석에 실패했어요. 잠시 뒤 같은 파일을 다시 올리면 다시 분석해요.").startswith(
             "The AI analysis"
         )
         assert translate_stored("학생이 직접 쓴 글") == "학생이 직접 쓴 글"

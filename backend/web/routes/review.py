@@ -180,7 +180,7 @@ def upload_supplement(
         session.rollback()
         flash(request, str(exc), "error")
         return RedirectResponse(f"/review/evaluations/{evaluation_id}#supplement", status_code=303)
-    tasks.add_supplement.delay(syllabus.id, key)
+    tasks.add_supplement.delay(syllabus.id, key, user.id)
     send_notifications()
     flash(
         request,

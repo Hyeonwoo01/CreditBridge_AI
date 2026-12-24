@@ -5,6 +5,7 @@
 
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from backend.i18n import gettext as tr
 from backend.models import CourseEvaluation, SupplementFile, Syllabus
@@ -113,26 +114,50 @@ def previous_done(current: CourseEvaluation, history: list[CourseEvaluation]) ->
     return max(older, key=lambda e: (e.created_at, e.id), default=None)
 
 
+def _read_files(files: list[SupplementFile], evaluations: list[CourseEvaluation]) -> list[SupplementFile]:
+    """올린 순서대로, 실제로 읽은 보완 자료만. 자료를 읽으면 바로 새 분석이 생기므로, 다음 자료를 올리기 전에 생긴
+    분석이 없으면 읽지 못한 자료다."""
+    ordered = sorted(files, key=lambda f: (f.created_at, f.id))
+    read = []
+    for i, f in enumerate(ordered):
+        until = ordered[i + 1].created_at if i + 1 < len(ordered) else datetime.max
+        if any(f.created_at < e.created_at <= until for e in evaluations):
+            read.append(f)
+    return read
+
+
 def added_materials(
-    syllabus: Syllabus, files: list[SupplementFile], previous: CourseEvaluation, current: CourseEvaluation
+    syllabus: Syllabus,
+    files: list[SupplementFile],
+    evaluations: list[CourseEvaluation],
+    previous: CourseEvaluation,
+    current: CourseEvaluation,
 ) -> list[AddedMaterial]:
-    """두 분석 사이에 올린 보완 자료와 원문에 덧붙인 글."""
-    sections: dict[str, str] = {}
+    """두 분석 사이에 올려 원문에 덧붙인 보완 자료. evaluations는 이 강의계획서의 분석 전부."""
+    # 한글 파일 이름은 저장할 때 모두 비슷한 이름이 되므로, 같은 이름이면 덧붙인 순서대로 하나씩 맞춘다
+    sections: dict[str, list[str]] = {}
     marks = list(SUPPLEMENT_MARK.finditer(syllabus.raw_text))
     for i, mark in enumerate(marks):
         end = marks[i + 1].start() if i + 1 < len(marks) else len(syllabus.raw_text)
-        sections[mark.group(1)] = syllabus.raw_text[mark.end() : end].strip()
+        sections.setdefault(mark.group(1), []).append(syllabus.raw_text[mark.end() : end].strip())
     out = []
-    for f in sorted(files, key=lambda f: (f.created_at, f.id)):
-        if not previous.created_at < f.created_at <= current.created_at:
-            continue
-        name = (f.file_key or "").rsplit("/", 1)[-1] or tr("보완 자료")
-        out.append(AddedMaterial(filename=name, text=sections.get(name, "")))
+    for f in _read_files(files, evaluations):
+        name = (f.file_key or "").rsplit("/", 1)[-1]
+        texts = sections.get(name)
+        if f.file_key and not texts:
+            continue  # 이미 원문에 있는 글이라 덧붙이지 않았다 (같은 파일을 다시 올림)
+        text = texts.pop(0) if texts else ""  # 문서를 삭제했으면 이름과 글이 남아 있지 않다
+        if previous.created_at < f.created_at <= current.created_at:
+            out.append(AddedMaterial(filename=name or tr("보완 자료"), text=text))
     return out
 
 
 def compare(
-    previous: CourseEvaluation, current: CourseEvaluation, syllabus: Syllabus, files: list[SupplementFile]
+    previous: CourseEvaluation,
+    current: CourseEvaluation,
+    syllabus: Syllabus,
+    files: list[SupplementFile],
+    evaluations: list[CourseEvaluation],
 ) -> Comparison:
     before, after = _result(previous), _result(current)
     current_primary = _primary(after)
@@ -152,5 +177,5 @@ def compare(
         for key, k in old.items():
             if key not in seen:
                 comparison.concepts.append(ConceptChange(k.concept, k, None))
-    comparison.added = added_materials(syllabus, files, previous, current)
+    comparison.added = added_materials(syllabus, files, evaluations, previous, current)
     return comparison

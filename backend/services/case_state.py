@@ -95,6 +95,25 @@ def is_analyzing(syllabus: Syllabus, evaluation: CourseEvaluation | None) -> boo
     return reading or evaluation.status in (EvaluationStatus.QUEUED, EvaluationStatus.RUNNING)
 
 
+def failure_reason(syllabus: Syllabus, evaluation: CourseEvaluation | None) -> str | None:
+    """마지막 분석이 실패한 이유 (화면에서 | t). 실패하지 않았거나 다시 분석하는 중이면 None.
+    evaluation은 그 강의계획서의 최신 분석 결과."""
+    if is_analyzing(syllabus, evaluation):
+        return None
+    if syllabus.status == SyllabusStatus.FAILED:
+        return syllabus.error_message or ""
+    if evaluation is not None and evaluation.status == EvaluationStatus.FAILED:
+        return evaluation.error_message or ""
+    return None
+
+
+def without_result(syllabus: Syllabus, evaluation: CourseEvaluation | None) -> bool:
+    """끝내 분석하지 못해 심사할 결과가 없는지. 보완 자료를 읽지 못했을 뿐이면 이전 결과가 그대로 남아 있으므로
+    해당하지 않는다."""
+    done = evaluation is not None and evaluation.status == EvaluationStatus.DONE
+    return failure_reason(syllabus, evaluation) is not None and not done
+
+
 def state_of(session: Session, evaluation: CourseEvaluation) -> CaseState:
     request = request_repo.get(session, evaluation.transfer_request_id) if evaluation.transfer_request_id else None
     if request is not None and request.status == RequestStatus.CLOSED:

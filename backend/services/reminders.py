@@ -89,7 +89,7 @@ def plan(session: Session, institution_id: int, now: datetime | None = None, set
         if appeal.status == AppealStatus.SUBMITTED and appeal.due_at and appeal.due_at <= now + timedelta(days=1):
             out.appeals_due += 1
     before = now - timedelta(days=settings.reminder_material_days)
-    for _, syllabus in material_repo.open_before(session, institution_id, before):
+    for _, syllabus in material_repo.waiting_since(session, institution_id, before):
         if syllabus.owner_id is not None:
             out.materials.setdefault(syllabus.owner_id, []).append(syllabus)
     return out

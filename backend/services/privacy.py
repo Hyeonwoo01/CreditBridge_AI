@@ -15,7 +15,7 @@ from backend.documents.storage import ObjectStorage
 from backend.errors import CreditBridgeError, DuplicateRowError, NotFoundError, PermissionDeniedError
 from backend.i18n import N_
 from backend.i18n import gettext as tr
-from backend.models import PrivacyRequest, TransferRequest, User
+from backend.models import PrivacyRequest, Syllabus, TransferRequest, User
 from backend.models.enums import PrivacyStatus, RequestStatus, Role, SyllabusStatus
 from backend.repositories import appeals as appeal_repo
 from backend.repositories import evaluations as evaluation_repo
@@ -163,31 +163,35 @@ def approve(session: Session, admin: User, storage: ObjectStorage, privacy_id: i
     return privacy
 
 
+def erase_syllabus(session: Session, storage: ObjectStorage, syllabus: Syllabus) -> None:
+    """강의계획서 한 건의 원본 파일·보완 자료·추출 텍스트·내부 메모를 지운다. 행과 분석·판정 기록은 남긴다."""
+    for f in material_repo.files_of(session, [syllabus.id]):
+        if f.file_key:
+            storage.delete(f.file_key)
+        f.file_key = None
+    note_repo.delete_for_syllabi(session, [syllabus.id])
+    if syllabus.source_file_key:
+        storage.delete(syllabus.source_file_key)
+    syllabus.source_file_key = None
+    syllabus.raw_text = ""
+    syllabus.page_offsets = None
+    syllabus.extracted_json = None
+    syllabus.status = SyllabusStatus.DELETED
+    # 삭제한 문서는 재사용 출처가 되지 않게 하고, 같은 파일을 다시 올릴 수 있게 해시를 비운다
+    syllabus.content_hash = analysis.content_hash(f"deleted:{syllabus.id}".encode())
+    syllabus_repo.replace_chunks(session, syllabus.id, [])
+
+
 def _delete_documents(session: Session, storage: ObjectStorage, request: TransferRequest) -> None:
     """원본 파일(강의계획서·보완 자료·성적표·이의 신청 근거 자료)과 추출 텍스트·이의 사유·내부 메모를 지운다."""
-    syllabi = syllabus_repo.of_request(session, request.id)
     for appeal in appeal_repo.of_request(session, request.id):
         appeal.reason = ""  # 학생이 쓴 이의 사유도 지운다 (처리 결과·판정 기록은 남김)
     for appeal_file in appeal_repo.files_of_request(session, request.id):
         if appeal_file.file_key:
             storage.delete(appeal_file.file_key)
         appeal_file.file_key = None
-    for f in material_repo.files_of(session, [s.id for s in syllabi]):
-        if f.file_key:
-            storage.delete(f.file_key)
-        f.file_key = None
-    note_repo.delete_for_syllabi(session, [s.id for s in syllabi])
-    for syllabus in syllabi:
-        if syllabus.source_file_key:
-            storage.delete(syllabus.source_file_key)
-        syllabus.source_file_key = None
-        syllabus.raw_text = ""
-        syllabus.page_offsets = None
-        syllabus.extracted_json = None
-        syllabus.status = SyllabusStatus.DELETED
-        # 삭제한 문서는 재사용 출처가 되지 않게 하고, 같은 파일을 다시 올릴 수 있게 해시를 비운다
-        syllabus.content_hash = analysis.content_hash(f"deleted:{syllabus.id}".encode())
-        syllabus_repo.replace_chunks(session, syllabus.id, [])
+    for syllabus in syllabus_repo.of_request(session, request.id):
+        erase_syllabus(session, storage, syllabus)
     if request.transcript_file_key:
         storage.delete(request.transcript_file_key)
         request.transcript_file_key = None

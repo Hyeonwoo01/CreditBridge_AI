@@ -103,6 +103,8 @@ class EvaluationView:
     grade_failed: bool = False  # 성적표 성적이 인정 최저 성적 미달 (심사 대상 아님)
     appeal_files: dict[int, list[AppealFile]] = field(default_factory=dict)  # 이의 신청 id -> 근거 자료
     material_requests: list[MaterialRequest] = field(default_factory=list)
+    open_materials: list[MaterialRequest] = field(default_factory=list)  # 그중 학생이 아직 내야 하는 요청
+    supplement_block: str | None = None  # 학생이 지금 보완 자료를 올릴 수 없는 이유 (올릴 수 있으면 None)
     suggested_materials: list[str] = field(default_factory=list)
     target_text: str = ""  # 1순위 후보의 기준 강의계획서 원문 (근거 위치 이동, FR-25)
     target_syllabus: Syllabus | None = None  # 1순위 후보의 기준 강의계획서 (원본 PDF 페이지, FR-25)
@@ -133,6 +135,12 @@ class EvaluationView:
     def analyzing(self) -> bool:
         """이 과목을 아직 (다시) 분석하는 중. 화면이 다시 묻는 조건이자 서버의 답이다 (backend/web/polling.py)."""
         return case_state.is_analyzing(self.syllabus, self.evaluation)
+
+    @property
+    def actionable(self) -> bool:
+        """심사관·교수가 이 분석으로 처리(배정·보완 요청·판정)할 수 있는지. 분석하는 중이거나 실패했으면 서버가 받지
+        않으므로(case_state.ALLOWED) 화면도 보여 주지 않는다."""
+        return not self.analyzing and self.evaluation.status != EvaluationStatus.FAILED
 
     @property
     def reanalysis_failed(self) -> bool:
@@ -166,8 +174,16 @@ class EvaluationView:
         return any(a.status == "accepted" for a in self.appeals)
 
     @property
-    def open_materials(self) -> list[MaterialRequest]:
-        return [m for m in self.material_requests if m.status == "open"]
+    def wants_supplement(self) -> bool:
+        """학생 화면에 보완 자료 올리는 칸을 보여 줄지. 제출 전에는 언제든 받지만, 직접 인정 추천이라 더 낼 자료가
+        없으면 숨긴다."""
+        enough = (
+            self.request.status == RequestStatus.DRAFT
+            and self.evaluation.recommendation == "direct"
+            and not self.reanalysis_failed
+            and self.syllabus.authenticity not in evidence_service.HOLD
+        )
+        return self.supplement_block is None and not enough
 
     @property
     def source_original(self) -> bool:
@@ -274,6 +290,15 @@ def evaluation_view(session: Session, user: User, evaluation_id: int, *, with_au
         sources = {s.id: s for s in syllabus_repo.by_ids(session, [a.syllabus_id for a in rows])}
         view.allocations = [(a, sources.get(a.syllabus_id)) for a in rows]
     view.material_requests = material_service.for_syllabi(session, [syllabus.id])
+    view.open_materials = material_service.waiting(session, [syllabus.id])
+    latest = evaluation if evaluation.is_latest else evaluation_repo.latest_for_syllabus(session, syllabus.id)
+    view.supplement_block = student_service.supplement_block(
+        request,
+        syllabus,
+        latest,
+        decided=latest is not None and decision_repo.for_evaluation(session, latest.id) is not None,
+        asked=bool(view.open_materials),
+    )
     suggested = view.result.missing_materials if view.result else []
     view.suggested_materials = list(dict.fromkeys([*suggested, *material_service.STANDARD_ITEMS]))
     if view.candidate is not None and view.candidate.reference_syllabus_id:
@@ -285,7 +310,7 @@ def evaluation_view(session: Session, user: User, evaluation_id: int, *, with_au
     before = version_service.previous_done(evaluation, view.previous)
     if before is not None and evaluation.status == EvaluationStatus.DONE:
         files = material_repo.files_of(session, [syllabus.id])
-        view.comparison = version_service.compare(before, evaluation, syllabus, files)
+        view.comparison = version_service.compare(before, evaluation, syllabus, files, [*view.previous, evaluation])
     user_ids = {d.decided_by for d in view.decisions} | {m.requested_by for m in view.material_requests}
     user_ids |= {a.handled_by for a in view.appeals if a.handled_by}
     user_ids |= {n.author_id for n in view.notes}
@@ -353,7 +378,16 @@ class RequestView:
 
     @property
     def analysis_done(self) -> bool:
-        return bool(self.rows) and not self.processing
+        """분석이 끝나 심사를 요청할 수 있는지 (심사할 결과가 하나는 있어야 한다)."""
+        return not self.processing and any(not r.without_result for r in self.rows)
+
+    @property
+    def accepts_syllabus(self) -> bool:
+        """강의계획서를 올리는 칸을 보여 줄지. 성적표 과목 요청은 한 건만 받으므로, 올린 파일을 끝내 분석하지 못했을
+        때만 다시 보여 준다."""
+        if self.request.status != RequestStatus.DRAFT:
+            return False
+        return not self.request.course_key or all(r.needs_syllabus for r in self.rows)
 
 
 def request_view(

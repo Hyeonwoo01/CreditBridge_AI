@@ -516,9 +516,9 @@ erDiagram
 
 **credit_conversion_rules** — `target_institution_id` FK(IX), `source_system`·`target_system` VARCHAR(20)(CHECK), `factor` DECIMAL(6,3)(>0, 출신 1학점 = factor × 대상 학점), `method` VARCHAR(20)(approved_table·contact_hours·manual), `effective_from` DATE NN, `effective_to` DATE null(≥ from), `approved_by` FK→users, `note` TEXT, `created_at`. 고치지 않고 끝내는 날을 정한 뒤 새 규칙을 추가한다(지난 판정이 쓴 규칙이 남음). 그 날짜에 유효한 규칙이 없거나 둘 이상(같은 시작일)이면 환산을 보류한다.
 
-**material_requests** — `syllabus_id` FK(IX), `course_evaluation_id` FK, `requested_by` FK→users, `items` JSONB(요청 항목, 한국어 원문), `note` TEXT, `status` VARCHAR(20)(open·fulfilled, IX), `fulfilled_at` TIMESTAMP null.
+**material_requests** — `syllabus_id` FK(IX), `course_evaluation_id` FK, `requested_by` FK→users, `items` JSONB(요청 항목, 한국어 원문), `note` TEXT, `status` VARCHAR(20)(open·fulfilled, IX), `fulfilled_at` TIMESTAMP null. 올린 보완 자료를 실제로 읽어 원문에 덧붙였을 때 fulfilled가 된다(읽지 못하면 open 그대로라 학생이 바로 다시 올림). 자료 없이 판정이 난 요청은 open으로 남고, 할 일·기한 알림에서는 뺀다(`repositories/materials.py::waiting`).
 
-**supplement_files** — `syllabus_id` FK(IX), `file_key` VARCHAR(255) null(삭제 후 null), `material_request_id` FK null(요청 없이 낸 사전 시뮬레이션 자료는 null).
+**supplement_files** — `syllabus_id` FK(IX), `file_key` VARCHAR(255) null(삭제 후 null), `material_request_id` FK null(요청 없이 낸 자료는 null). 읽지 못한 파일도 남긴다(운영자가 작업을 다시 처리할 때 쓴다). 문서 삭제 때 함께 지운다.
 
 **appeals**
 

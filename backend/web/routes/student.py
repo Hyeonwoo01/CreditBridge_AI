@@ -19,6 +19,7 @@ from backend.services import precedents as precedent_service
 from backend.services import privacy as privacy_service
 from backend.services import student as student_service
 from backend.services import views
+from backend.services.case_state import failure_reason
 from backend.web import polling
 from backend.web.nav import nav_badges
 from backend.web.notify import send_notifications
@@ -257,10 +258,16 @@ def syllabus_result(
     request: Request, syllabus_id: int, user: User = Student, session: Session = Depends(get_db)
 ) -> Response:
     evaluation_id = views.latest_evaluation_id(session, user, syllabus_id)
-    if evaluation_id is None:
-        flash(request, tr("아직 분석 중이에요. 잠시 후 다시 확인해 주세요."))
-        return RedirectResponse(_back(request), status_code=303)
-    return RedirectResponse(f"/student/evaluations/{evaluation_id}", status_code=303)
+    if evaluation_id is not None:
+        return RedirectResponse(f"/student/evaluations/{evaluation_id}", status_code=303)
+    syllabus = views.own_syllabus(session, user, syllabus_id)
+    failed = failure_reason(syllabus, None)
+    if failed is not None:  # 글자를 읽지 못해 결과 화면이 없다. 이유를 알리고 다시 올리는 칸으로 보낸다
+        flash(request, tr(failed), "error")
+        request_id = views.request_id_of(session, syllabus)
+        return RedirectResponse(f"/student/requests/{request_id}#upload", status_code=303)
+    flash(request, tr("아직 분석 중이에요. 잠시 후 다시 확인해 주세요."))
+    return RedirectResponse(_back(request), status_code=303)
 
 
 @router.get("/evaluations/{evaluation_id}")
@@ -293,8 +300,7 @@ def supplement(
     except CreditBridgeError as exc:
         flash(request, str(exc), "error")
         return RedirectResponse(_back(request), status_code=303)
-    tasks.add_supplement.delay(syllabus.id, key)
-    send_notifications()
+    tasks.add_supplement.delay(syllabus.id, key, user.id)
     flash(request, tr("보완 자료를 받았어요. 다시 분석한 뒤 결과를 갱신할게요. 이전 결과는 기록으로 남아요."))
     return RedirectResponse(f"/student/requests/{views.request_id_of(session, syllabus)}", status_code=303)
 
