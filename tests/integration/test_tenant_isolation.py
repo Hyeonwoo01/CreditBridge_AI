@@ -32,16 +32,17 @@ SKIP_TABLES = {"alembic_version", "audit_logs", "notifications", "push_subscript
 
 
 def fingerprint(db: Session) -> dict[str, str]:
+    """표마다 내용이 그대로인지 비교할 값. 줄이 나오는 순서는 DB가 읽는 방법에 따라 달라지므로 내용만 본다."""
     db.expire_all()
     tables = db.execute(text("select tablename from pg_tables where schemaname = 'public' order by 1")).scalars()
     out = {}
     for table in tables:
         if table in SKIP_TABLES:
             continue
-        rows = db.execute(text(f'select * from "{table}" order by 1')).all()
+        rows = db.execute(text(f'select * from "{table}"')).all()
         if table == "users":  # 로그인 시각처럼 공격자 본인 행에서 바뀌는 칸은 빼고 남의 계정만 본다
             rows = [r for r in rows if not str(r.email).endswith("@other.example")]
-        out[table] = hashlib.sha256(repr(rows).encode()).hexdigest()
+        out[table] = hashlib.sha256("\n".join(sorted(map(repr, rows))).encode()).hexdigest()
     return out
 
 
