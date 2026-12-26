@@ -42,7 +42,6 @@
     <span class="text-sm text-muted">{{ _("첫 비밀번호 변경 대기") }}</span>
     <span class="text-[28px] leading-none font-semibold tabular-nums">{{ o.pending_password }}<span class="text-base font-normal text-muted"> {{ _("명") }}</span></span>
     <span class="text-xs text-muted">{{ _("임시 비밀번호로 아직 로그인하지 않은 계정") }}</span>
-    {% if o.locked_out %}<span class="text-xs text-reject">{{ _("로그인 실패로 비밀번호가 초기화된 계정 {locked_out}명 · 메일 재설정 또는 아래 비밀번호 초기화", locked_out=(o.locked_out)) }}</span>{% endif %}
   </div>
   <div class="card grid content-start gap-1 p-5">
     <span class="text-sm text-muted">{{ _("출신 대학") }}</span>
@@ -343,9 +342,9 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <h3 class="font-semibold">{{ _("비밀번호 초기화") }}</h3>
     {% if email_enabled %}
-    <p class="text-sm text-muted">{{ _("지금 비밀번호를 무효로 하고 사용자 메일로") }} <strong class="text-ink">{{ _("비밀번호 설정 링크") }}</strong>{{ _("(72시간 유효)를 자동으로 보내요. 비밀번호를 전달할 필요가 없어요. 사용자는 로그인 화면의 \"비밀번호를 잊으셨나요?\"로 직접 재설정할 수도 있고, 로그인 실패 10회로 초기화되면 링크가 자동으로 가요.") }}</p>
+    <p class="text-sm text-muted">{{ _("지금 비밀번호를 무효로 하고 사용자 메일로") }} <strong class="text-ink">{{ _("비밀번호 설정 링크") }}</strong>{{ _("(72시간 유효)를 자동으로 보내요. 비밀번호를 전달할 필요가 없어요. 사용자는 로그인 화면의 \"비밀번호를 잊으셨나요?\"로 직접 재설정할 수도 있어요. 로그인이 잠겨 있었다면 함께 풀려요.") }}</p>
     {% else %}
-    <p class="text-sm text-muted">{{ _("메일 발송이 설정되지 않아 임시 비밀번호를 다시 발급해 화면에 한 번만 보여드려요. 비밀번호를 잊은 사용자, 로그인 실패로 비밀번호가 초기화된 사용자에게 쓰세요. 메일 발송(") }}<code>SMTP_HOST</code>{{ _(")을 설정하면 사용자 메일로 링크가 자동으로 가서 관리자가 처리할 일이 없어져요.") }}</p>
+    <p class="text-sm text-muted">{{ _("메일 발송이 설정되지 않아 임시 비밀번호를 다시 발급해 화면에 한 번만 보여드려요. 비밀번호를 잊은 사용자에게 쓰세요. 로그인이 잠겨 있었다면 함께 풀려요. 메일 발송(") }}<code>SMTP_HOST</code>{{ _(")을 설정하면 사용자 메일로 링크가 자동으로 가서 관리자가 처리할 일이 없어져요.") }}</p>
     {% endif %}
     <label class="field"><span>{{ _("사용자 이메일") }}</span><input class="input" type="email" name="email" required></label>
     <button class="btn-secondary w-fit">{{ _('설정 링크 메일 보내기') if email_enabled else _('임시 비밀번호 발급') }}</button>

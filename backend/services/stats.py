@@ -222,8 +222,8 @@ ACTION_LABELS = {
     "auth.password_change": (N_("비밀번호 변경"), "neutral"),
     "auth.password_reset_request": (N_("비밀번호 재설정 요청"), "neutral"),
     "auth.password_reset": (N_("비밀번호 재설정"), "neutral"),
-    "auth.lockout": (N_("로그인 1분 잠금"), "elective"),
-    "auth.lockout_reset": (N_("로그인 실패로 비밀번호 초기화"), "reject"),
+    "auth.lockout": (N_("로그인 잠금"), "elective"),
+    "auth.lockout_reset": (N_("로그인 실패로 비밀번호 초기화"), "reject"),  # 옛 규칙의 기록에만 있다
     "account.password_reset_by_admin": (N_("임시 비밀번호 재발급"), "elective"),
     "account.import": (N_("계정 가져오기"), "neutral"),
     "account.deactivate": (N_("계정 비활성화"), "reject"),

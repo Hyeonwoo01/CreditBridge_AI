@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
+from backend.db.base import utcnow
 from backend.errors import CreditBridgeError, NotFoundError
 from backend.i18n import gettext as tr
 from backend.models import Department, Institution, User
@@ -18,7 +19,6 @@ from backend.models.enums import Role
 from backend.repositories import catalog as catalog_repo
 from backend.repositories import users as user_repo
 from backend.services import audit
-from backend.services.auth import RESET_AFTER
 from backend.services.institution_data import ensure_admin
 
 PAGE_SIZE = 50
@@ -38,11 +38,11 @@ class AccountRow:
 
     @property
     def state(self) -> str:
-        """inactive(비활성) / locked(로그인 실패로 초기화) / incomplete(출신 대학·편입 전공이 빈 학생)
-        / pending(첫 비밀번호 변경 대기) / active."""
+        """inactive(비활성) / locked(여러 곳에서 계속 틀려 모든 곳에서 잠시 잠김) / incomplete(출신 대학·편입 전공이
+        빈 학생) / pending(첫 비밀번호 변경 대기) / active."""
         if not self.user.is_active:
             return "inactive"
-        if self.user.failed_logins >= RESET_AFTER:
+        if self.user.locked_until is not None and self.user.locked_until > utcnow():
             return "locked"
         if self.user.role == Role.STUDENT and (
             self.user.source_institution_id is None or self.user.department_id is None
@@ -89,7 +89,7 @@ def list_accounts(session: Session, admin: User, query: str, role: str, status: 
         active,
         limit=PAGE_SIZE,
         offset=(page - 1) * PAGE_SIZE,
-        attention_threshold=RESET_AFTER if status == "attention" else None,
+        attention=status == "attention",
     )
     delegates = user_repo.by_ids(session, [u.delegate_user_id for u in users if u.delegate_user_id])
     rows = [AccountRow(u, delegates.get(u.delegate_user_id) if u.delegate_user_id else None) for u in users]
@@ -117,8 +117,8 @@ def _load(session: Session, admin: User, user_id: int) -> tuple[int, User]:
 
 
 def attention_count(session: Session, admin: User) -> int:
-    """관리자 메뉴 '계정 목록' 배지: 비밀번호를 다시 발급해야 하는 계정 + 출신 대학·편입 전공이 빈 학생."""
-    return user_repo.attention_count(session, ensure_admin(admin), RESET_AFTER)
+    """관리자 메뉴 '계정 목록' 배지: 출신 대학·편입 전공이 빈 학생."""
+    return user_repo.attention_count(session, ensure_admin(admin))
 
 
 def account_form(session: Session, admin: User, user_id: int) -> AccountForm:

@@ -34,7 +34,8 @@ class User(IdMixin, CreatedAtMixin, Base):
     away_until: Mapped[date | None] = mapped_column(default=None)
     # 관리자가 CSV로 만든 계정은 임시 비밀번호로 첫 로그인한 뒤 바로 바꿔야 한다
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
-    # 연속 로그인 실패 (성공·재설정하면 0). 5번이면 1분 잠금, 10번이면 비밀번호를 무효로 하고 재설정 메일
+    # 어디서든 이어서 틀린 횟수 (성공·재설정하면 0). 100번마다 locked_until까지 모든 곳에서 로그인을 막는다.
+    # 틀린 곳만 막는 잠금은 DB에 두지 않는다 (security/throttle.py)
     failed_logins: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
     locked_until: Mapped[datetime | None] = mapped_column(default=None)
     # 졸업·퇴직 등으로 비활성화된 계정: 지우지 않고(감사 기록 보존) 로그인·배정·알림 메일에서 뺀다

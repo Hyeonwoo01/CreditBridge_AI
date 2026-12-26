@@ -783,7 +783,7 @@ def nav_badges(session: Session, user: User) -> dict[str, list[Badge]]:
                 (
                     accounts,
                     "todo",
-                    tr("확인이 필요한 계정 {accounts}개 (비밀번호 재발급·편입 정보 등록)", accounts=accounts),
+                    tr("확인이 필요한 계정 {accounts}개 (출신 대학·편입 전공이 빈 학생)", accounts=accounts),
                 )
             ],
             "/admin/assignments": [

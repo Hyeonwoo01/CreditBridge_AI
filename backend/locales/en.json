@@ -11,7 +11,7 @@
  "'기타'를 고른 경우에는 메모를 적어 주세요.": "If you choose 'Other', please write a note.",
  "(1개 이상 선택)": "(choose at least one)",
  "(72시간 유효)를 자동으로 보내요": "(valid 72 hours) by email",
- "(72시간 유효)를 자동으로 보내요. 비밀번호를 전달할 필요가 없어요. 사용자는 로그인 화면의 \"비밀번호를 잊으셨나요?\"로 직접 재설정할 수도 있고, 로그인 실패 10회로 초기화되면 링크가 자동으로 가요.": "(valid 72 hours). No password needs to be handed over. Users can also reset it themselves with \"Forgot your password?\" on the sign-in page, and a link goes out automatically after 10 failed sign-ins.",
+ "(72시간 유효)를 자동으로 보내요. 비밀번호를 전달할 필요가 없어요. 사용자는 로그인 화면의 \"비밀번호를 잊으셨나요?\"로 직접 재설정할 수도 있어요. 로그인이 잠겨 있었다면 함께 풀려요.": "(valid 72 hours). No password needs to be handed over. Users can also reset it themselves with \"Forgot your password?\" on the sign-in page. If sign-in was locked, this unlocks it too.",
  "({min_length}자 이상)": "(at least {min_length} characters)",
  "(개편된 강의계획서)": "(revised syllabus)",
  "(기한 내 {privacy_on_time})": "({privacy_on_time} on time)",
@@ -173,13 +173,9 @@
  "{name} 님의 편입 학점 시뮬레이션 리포트": "Transfer credit simulation for {name}",
  "{name} 인정": "Credited at {name}",
  "{name}은(는) 쓰이고 있어 지울 수 없어요 ({uses}).": "{name} is in use and can't be deleted ({uses}).",
- "{n}번 더 틀리면 1분 동안 로그인할 수 없어요.": [
-  "{n} more failed attempt will block sign-in for 1 minute.",
-  "{n} more failed attempts will block sign-in for 1 minute."
- ],
- "{n}번 더 틀리면 비밀번호가 초기화돼요.": [
-  "{n} more failed attempt will reset your password.",
-  "{n} more failed attempts will reset your password."
+ "{n}번 더 틀리면 {minutes}분 동안 로그인할 수 없어요.": [
+  "{n} more failed attempt will block sign-in for {minutes} min.",
+  "{n} more failed attempts will block sign-in for {minutes} min."
  ],
  "{n}분": [
   "{n} minute",
@@ -268,7 +264,6 @@
  "③ 계정 CSV": "③ Account CSV",
  "④ 출신 대학": "④ Source institutions",
  "가 필수예요. 과목 CSV의 학과명과 똑같이 적어야 그 학과 과목이 배정돼요.": ". It must match the department name in the course CSV for that department's courses to be assigned.",
- "가입한 이메일로 보낸 링크에서 새 비밀번호를 정해 주세요.": "Set a new password using the link sent to your email.",
  "가입한 이메일을 적으면 비밀번호를 다시 정할 수 있는 링크를 보내드려요. 링크는 30분 동안, 한 번만 쓸 수 있어요.": "Enter your account email and we'll send a link to set a new password. The link works once, for 30 minutes.",
  "가져오기": "Import",
  "가져온 이력 찾기": "Search imported history",
@@ -457,7 +452,6 @@
  "기관 관리자만 볼 수 있어요.": "Only institution administrators can view this.",
  "기관 관리자만 사용할 수 있어요.": "Only institution administrators can use this.",
  "기관 관리자만 삭제를 승인할 수 있어요.": "Only institution administrators can approve deletions.",
- "기관 관리자에게 임시 비밀번호 발급을 요청해 주세요.": "Ask your institution administrator for a temporary password.",
  "기관 관리자와 심사관만 볼 수 있어요.": "Only institution administrators and evaluators can view this.",
  "기관 단위 집계예요. 개인별 성과 평가에 쓰지 않아요.": "Institution-level totals only. Not used to evaluate individuals.",
  "기관을 찾을 수 없어요.": "We couldn't find the institution.",
@@ -561,17 +555,19 @@
  "로그 ID": "Log ID",
  "로그아웃": "Sign out",
  "로그인": "Sign in",
- "로그인 1분 잠금": "Sign-in locked for 1 minute",
+ "로그인 잠금": "Sign-in locked",
  "로그인 · CreditBridge AI": "Sign in · CreditBridge AI",
  "로그인 시도가 너무 많아요. 10분 뒤에 다시 시도해 주세요.": "Too many sign-in attempts. Please try again in 10 minutes.",
- "로그인 실패가 {n}번 이어져 보안을 위해 CreditBridge AI 비밀번호를 초기화했어요.": "After {n} failed sign-in attempts in a row, your CreditBridge AI password was reset for security.",
- "로그인 실패가 {n}번 이어져 보안을 위해 비밀번호를 초기화했어요. {how}": "After {n} failed sign-in attempts in a row, your password was reset for security. {how}",
- "로그인 실패로 비밀번호 초기화": "Password reset after failed sign-ins",
- "로그인 실패로 비밀번호가 초기화된 계정 {locked_out}명 · 메일 재설정 또는 아래 비밀번호 초기화": [
-  "{locked_out} account's password was reset after failed sign-ins · reset by email or with Password reset below",
-  "{locked_out} accounts' passwords were reset after failed sign-ins · reset by email or with Password reset below"
+ "로그인 실패가 이어져 잠시 잠겼어요. {n}분 뒤에 다시 시도해 주세요.": [
+  "Sign-in is locked for now after repeated failures. Try again in {n} minute.",
+  "Sign-in is locked for now after repeated failures. Try again in {n} minutes."
  ],
- "로그인 실패로 초기화": "Reset after failed sign-ins",
+ "로그인 실패가 이어져 잠시 잠겼어요. {n}초 뒤에 다시 시도해 주세요.": [
+  "Sign-in is locked for now after repeated failures. Try again in {n} second.",
+  "Sign-in is locked for now after repeated failures. Try again in {n} seconds."
+ ],
+ "로그인 실패로 비밀번호 초기화": "Password reset after failed sign-ins",
+ "로그인 잠김": "Sign-in locked",
  "로그인과 비밀번호 재설정이 막히고, 다른 기기에 남은 로그인도 바로 끊겨요.": "Sign-in and password reset are blocked, and other signed-in devices are signed out immediately.",
  "로그인으로 돌아가기": "Back to sign in",
  "로그인이 막히고 다른 기기의 로그인도 끊겨요. 계정은 지우지 않아 판정·감사 기록은 남아요. 교수라면 진행 중인 심사를 같은 학과 다른 교수에게 넘겨요.": "Sign-in is blocked and sessions on other devices end. The account isn't deleted, so decisions and audit records remain. For faculty, open reviews move to another faculty member in the same department.",
@@ -589,7 +585,7 @@
  "메인": "Main",
  "메인(모바일)": "Main (mobile)",
  "메일 발송이 설정되지 않아 새 계정마다 임시 비밀번호를 만들어 가져온 직후 한 번만 보여드려요": "Email isn't set up, so each new account gets a temporary password shown only once, right after import",
- "메일 발송이 설정되지 않아 임시 비밀번호를 다시 발급해 화면에 한 번만 보여드려요. 비밀번호를 잊은 사용자, 로그인 실패로 비밀번호가 초기화된 사용자에게 쓰세요. 메일 발송(": "Email isn't set up, so a new temporary password is issued and shown once on screen. Use it for users who forgot their password or were reset after failed sign-ins. Setting up email (",
+ "메일 발송이 설정되지 않아 임시 비밀번호를 다시 발급해 화면에 한 번만 보여드려요. 비밀번호를 잊은 사용자에게 쓰세요. 로그인이 잠겨 있었다면 함께 풀려요. 메일 발송(": "Email isn't set up, so a new temporary password is issued and shown once on screen. Use it for users who forgot their password. If sign-in was locked, this unlocks it too. Setting up email (",
  "메일 발송이 설정되지 않아 임시 비밀번호를 만들었어요.": "Email isn't set up, so temporary passwords were created.",
  "메일로 설정 링크(72시간 유효)를 보내요.": "A setup link (valid for 72 hours) is sent by email.",
  "명": "total",
@@ -684,7 +680,6 @@
  "본인의 판정에만 이의 신청을 할 수 있어요.": "You can only appeal your own decisions.",
  "본인의 편입 요청만 볼 수 있어요.": "You can only view your own transfer requests.",
  "본인의 편입 요청만 삭제를 요청할 수 있어요.": "You can only request deletion for your own transfer requests.",
- "본인이 시도한 것이 아니라면 누군가 비밀번호를 추측하려 한 것일 수 있어요. 기관 관리자에게도 알려 주세요.": "If this wasn't you, someone may have tried to guess your password. Please also let your institution administrator know.",
  "부분": "Partial",
  "부재 기간을 저장했어요. 진행 중인 {moved}건을 대리 심사자에게 넘겼어요.": "Away period saved. Handed {moved} open review(s) to your substitute.",
  "부재 설정": "Away settings",
@@ -725,9 +720,6 @@
  "비밀번호 재설정 요청": "Password reset requested",
  "비밀번호 찾기 · CreditBridge AI": "Forgot password · CreditBridge AI",
  "비밀번호 초기화": "Password reset",
- "비밀번호를 {n}번 틀려 1분 동안 로그인할 수 없어요.": "You entered the wrong password {n} times, so sign-in is blocked for 1 minute.",
- "비밀번호를 {n}번 틀려 1분 동안 로그인할 수 없어요. 그 뒤로도 {more}번 더 틀리면 비밀번호가 초기화돼요.": "You entered a wrong password {n} times, so sign-in is blocked for 1 minute. {more} more failed attempts after that will reset your password.",
- "비밀번호를 {n}번 틀려 로그인이 잠겼어요. {seconds}초 뒤에 다시 시도해 주세요.": "Sign-in is locked after {n} wrong passwords. Try again in {seconds} seconds.",
  "비밀번호를 바꿨어요. 다른 기기에 로그인돼 있었다면 다시 로그인해야 해요.": "Your password has been changed. Other devices that were signed in will need to sign in again.",
  "비밀번호를 바꿨어요. 새 비밀번호로 로그인해 주세요.": "Your password has been changed. Please sign in with your new password.",
  "비밀번호를 잊으셨나요?": "Forgot your password?",
@@ -1036,6 +1028,7 @@
  "이름을 적어 주세요.": "Enter a name.",
  "이메일": "Email",
  "이메일 또는 비밀번호가 맞지 않아요.": "Incorrect email or password.",
+ "이메일 또는 비밀번호를 {n}번 잘못 입력해 {minutes}분 동안 로그인할 수 없어요. 비밀번호를 잊었다면 아래에서 재설정해 주세요.": "You entered the wrong email or password {n} times in a row, so sign-in is blocked for {minutes} min. If you forgot your password, reset it below.",
  "이메일 일부 (예: physics, @msu)": "Part of an email (e.g. physics, @msu)",
  "이메일 형식이 아니에요.": "That isn't a valid email address.",
  "이메일 형식이 아님": "invalid email",
@@ -1477,9 +1470,9 @@
  "확인되지 않은 개념: {missing_concepts}": "Concepts not confirmed: {missing_concepts}",
  "확인된 구절 없음": "No verified passage",
  "확인됨": "Confirmed",
- "확인이 필요한 계정 {accounts}개 (비밀번호 재발급·편입 정보 등록)": [
-  "{accounts} account needs attention (password reissue or transfer info)",
-  "{accounts} accounts need attention (password reissue or transfer info)"
+ "확인이 필요한 계정 {accounts}개 (출신 대학·편입 전공이 빈 학생)": [
+  "{accounts} account needs attention (student with no previous institution or transfer major)",
+  "{accounts} accounts need attention (students with no previous institution or transfer major)"
  ],
  "확인하고 판정 확정": "Confirm and finalize",
  "확장자 없음": "no extension",

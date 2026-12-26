@@ -359,8 +359,8 @@ erDiagram
 | admission_year | INT | null | 학생의 입학연도. 학칙 정책을 입학연도별로 고를 때 쓴다. 비우면 모든 입학연도 규칙만 맞음 (관리자가 계정 수정에서 정함, Alembic 0011) |
 | away_until | DATE | null | 부재 종료일 (FR-19) |
 | must_change_password | BOOLEAN | NN | 임시 비밀번호 → 첫 로그인 때 변경 |
-| failed_logins | INT | NN | 연속 로그인 실패 수 (5회 1분 잠금, 10회 초기화) |
-| locked_until | TIMESTAMP | null | 로그인 잠금 해제 시각 |
+| failed_logins | INT | NN | 어디서든 이어서 틀린 횟수. 성공·재설정하면 0, 100번마다 30분 동안 모든 곳에서 로그인을 막음 |
+| locked_until | TIMESTAMP | null | 모든 곳에서 막은 로그인이 풀리는 시각. 틀린 곳만 막는 잠금은 DB에 두지 않음 (`security/throttle.py`) |
 | is_active | BOOLEAN | NN | 비활성화 여부 |
 | deactivated_at | TIMESTAMP | null | 비활성화 시각 |
 | locale | VARCHAR(5) | null | 화면·알림·메일 언어 ko·en |

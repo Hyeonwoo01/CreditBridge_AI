@@ -41,7 +41,7 @@ def test_deactivated_account_cannot_sign_in_and_can_be_restored(client: TestClie
     r = client.post("/login", data={"email": jiwon.email, "password": "wrong-pass", "csrf_token": token})
     assert r.status_code == 401 and "비활성화" not in r.text  # 비밀번호를 모르면 일반 안내
     seeded.refresh(jiwon)
-    assert jiwon.failed_logins == 0  # 실패로 세지 않아 재설정 메일도 가지 않는다
+    assert jiwon.failed_logins == 0  # 계정에는 실패로 세지 않는다
     assert auth.request_reset(seeded, jiwon.email) is None  # 비밀번호 찾기 메일 없음
 
     page = client.post(

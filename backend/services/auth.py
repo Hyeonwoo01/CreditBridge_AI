@@ -1,7 +1,8 @@
 """로그인, 비밀번호 변경·재설정, 로그인 실패 잠금.
 
-로그인 실패: 연속 5번 틀리면 1분 동안 잠그고, 그 뒤로도 틀려 연속 10번이 되면 비밀번호를 아무도 모르는 값으로
-바꿔(다른 기기 로그인도 끊김) 메일 재설정 링크로만 새 비밀번호를 정하게 한다. 성공·재설정하면 횟수는 0이 된다.
+로그인 실패: 잠시 막기만 하고 비밀번호는 건드리지 않는다. 비밀번호를 무효로 하면 이메일만 아는 남이 일부러 틀려
+그 계정을 못 쓰게 만들 수 있다. 그래서 잠금도 틀린 곳에만 걸고 틀릴수록 길게 한다. 다만 주소를 바꿔 가며 추측하면
+틀린 곳만 막아서는 소용이 없어, 계정에 합쳐 센 횟수가 많아지면 모든 곳에서 막는다. 성공·재설정하면 횟수는 0이 된다.
 
 재설정 링크는 서버에 저장하지 않는 서명 토큰이다(itsdangerous). 30분 동안 유효하고, 토큰에 비밀번호 해시의
 지문을 넣어 비밀번호가 바뀌면(재설정 완료 포함) 더는 쓸 수 없다 — 한 번만 쓸 수 있는 링크.
@@ -28,6 +29,7 @@ from backend.models.enums import Role
 from backend.repositories import audit as audit_repo
 from backend.repositories import users as user_repo
 from backend.security.session import password_fingerprint
+from backend.security.throttle import LOGIN_FAILURES, LOGIN_STREAKS, Turn
 from backend.services import audit, notifications
 
 _hasher = PasswordHasher()
@@ -37,9 +39,9 @@ def hash_password(password: str) -> str:
     return _hasher.hash(password)
 
 
-LOCK_AFTER = 5  # 연속 실패가 이 횟수가 되면
-LOCK_FOR = timedelta(minutes=1)  # 이만큼 로그인을 막는다
-RESET_AFTER = 10  # 연속 실패가 이 횟수가 되면 비밀번호를 무효로 하고 메일 재설정만 허용
+# 틀린 곳만 막는 횟수와 시간은 security/throttle.py에 있다
+ACCOUNT_LOCK_EVERY = 100  # 어디서든 이어서 이만큼 틀릴 때마다 모든 곳에서 막는다 (users.failed_logins)
+ACCOUNT_LOCK_MINUTES = 30
 WRONG_PASSWORD = N_("이메일 또는 비밀번호가 맞지 않아요.")
 INACTIVE = N_("비활성화된 계정이에요. 다시 쓰려면 소속 기관 관리자에게 요청해 주세요.")
 
@@ -49,96 +51,86 @@ class LoginAttempt:
     user: User | None = None  # 성공했을 때만
     error: str = ""
     status_code: int = 200
-    send_reset_to: int | None = None  # 이번 실패로 비밀번호를 초기화해 재설정 메일을 보낼 사용자
 
 
-def lockout_message(settings: Settings | None = None) -> str:
-    how = (
-        tr("가입한 이메일로 보낸 링크에서 새 비밀번호를 정해 주세요.")
-        if notifications.email_enabled(settings)
-        else tr("기관 관리자에게 임시 비밀번호 발급을 요청해 주세요.")
-    )
-    return tr("로그인 실패가 {n}번 이어져 보안을 위해 비밀번호를 초기화했어요. {how}", n=RESET_AFTER, how=how)
-
-
-def login_attempt(session: Session, email: str, password: str) -> LoginAttempt:
+def login_attempt(session: Session, email: str, password: str, place: str) -> LoginAttempt:
+    """place는 접속한 곳(throttle.place_of). 없는 이메일과 비활성 계정도 똑같이 세고 똑같이 안내해,
+    그 이메일이 가입돼 있는지 드러나지 않게 한다."""
+    if LOGIN_FAILURES.blocked(place):
+        return LoginAttempt(error=tr("로그인 시도가 너무 많아요. 10분 뒤에 다시 시도해 주세요."), status_code=429)
+    email = email.strip().lower()[:255]
     user = user_repo.get_by_email(session, email)
-    if user is None:
-        _hasher.hash(password)  # 존재하지 않는 계정도 같은 시간이 걸리게
-        return LoginAttempt(error=tr(WRONG_PASSWORD), status_code=401)
-    if not user.is_active:
-        # 비밀번호가 맞을 때만 비활성 안내를 보여 준다 (틀리면 일반 안내, 실패 횟수·재설정 메일 없음)
-        try:
-            _hasher.verify(user.password_hash, password)
-        except (VerificationError, InvalidHashError):
-            return LoginAttempt(error=tr(WRONG_PASSWORD), status_code=401)
-        return LoginAttempt(error=tr(INACTIVE), status_code=403)
-    if user.failed_logins >= RESET_AFTER:
-        _hasher.hash(password)
-        return LoginAttempt(error=lockout_message(), status_code=423)
     now = utcnow()
-    if user.locked_until is not None and user.locked_until > now:
-        _hasher.hash(password)
-        seconds = math.ceil((user.locked_until - now).total_seconds())
-        return LoginAttempt(
-            error=tr(
-                "비밀번호를 {n}번 틀려 로그인이 잠겼어요. {seconds}초 뒤에 다시 시도해 주세요.",
-                n=LOCK_AFTER,
-                seconds=seconds,
-            ),
-            status_code=429,
-        )
+    if user is not None and user.locked_until is not None and user.locked_until > now:
+        return _locked(math.ceil((user.locked_until - now).total_seconds()))
+    turn = LOGIN_STREAKS.take(email, place)
+    if not turn.allowed:
+        return _locked(turn.wait)
+    if user is not None and _matches(user.password_hash, password):
+        LOGIN_STREAKS.clear(email, place)
+        if not user.is_active:
+            return LoginAttempt(error=tr(INACTIVE), status_code=403)
+        user.failed_logins, user.locked_until = 0, None
+        return LoginAttempt(user=user)
+    if user is None:
+        _hasher.hash(password)  # 있는 계정과 같은 시간이 걸리게
+    LOGIN_FAILURES.add(place)  # 비밀번호를 확인한 시도만 센다 (잠긴 사람이 다시 눌러도 같은 곳의 남이 막히지 않게)
+    if user is not None and user.is_active and _count_failure(session, user, turn):
+        return _locked(ACCOUNT_LOCK_MINUTES * 60)
+    return _wrong(turn)
+
+
+def _matches(password_hash: str, password: str) -> bool:
     try:
-        _hasher.verify(user.password_hash, password)
+        return _hasher.verify(password_hash, password)
     except (VerificationError, InvalidHashError):
-        return _failed(session, user, now)
-    user.failed_logins = 0
-    user.locked_until = None
-    return LoginAttempt(user=user)
+        return False
+
+
+def _locked(seconds: int) -> LoginAttempt:
+    if seconds < 60:
+        error = tr("로그인 실패가 이어져 잠시 잠겼어요. {n}초 뒤에 다시 시도해 주세요.", n=seconds)
+    else:
+        error = tr("로그인 실패가 이어져 잠시 잠겼어요. {n}분 뒤에 다시 시도해 주세요.", n=math.ceil(seconds / 60))
+    return LoginAttempt(error=error, status_code=429)
+
+
+def _wrong(turn: Turn) -> LoginAttempt:
+    if turn.wait:
+        error = tr(
+            "이메일 또는 비밀번호를 {n}번 잘못 입력해 {minutes}분 동안 로그인할 수 없어요. "
+            "비밀번호를 잊었다면 아래에서 재설정해 주세요.",
+            n=turn.failed,
+            minutes=turn.wait // 60,
+        )
+        return LoginAttempt(error=error, status_code=429)
+    left = LOGIN_STREAKS.every - turn.failed % LOGIN_STREAKS.every
+    if left > 2:
+        return LoginAttempt(error=tr(WRONG_PASSWORD), status_code=401)
+    minutes = LOGIN_STREAKS.lock_minutes(turn.failed + left)
+    hint = tr("{n}번 더 틀리면 {minutes}분 동안 로그인할 수 없어요.", n=left, minutes=minutes)
+    return LoginAttempt(error=f"{tr(WRONG_PASSWORD)} {hint}", status_code=401)
+
+
+def _count_failure(session: Session, user: User, turn: Turn) -> bool:
+    """계정에 실패를 더하고 잠금을 감사 로그에 남긴다. 이번 실패로 모든 곳에서 막았으면 True."""
+    count = user_repo.add_failed_login(session, user.id)
+    everywhere = count % ACCOUNT_LOCK_EVERY == 0
+    if everywhere:
+        user.locked_until = utcnow() + timedelta(minutes=ACCOUNT_LOCK_MINUTES)
+        lock = {"failed": count, "minutes": ACCOUNT_LOCK_MINUTES, "everywhere": True}
+    else:
+        lock = {"failed": turn.failed, "minutes": turn.wait // 60}
+    if everywhere or turn.wait:
+        audit.record(session, user, "auth.lockout", "user", str(user.id), **lock)
+    session.commit()
+    return everywhere
 
 
 def ensure_not_demo() -> None:
     """공개 데모에서는 방문자 한 명이 데모 계정을 못 쓰게 만들 수 있는 동작을 막는다."""
     if get_settings().demo_mode:
         raise CreditBridgeError(tr("공개 데모에서는 비밀번호와 계정 상태를 바꿀 수 없어요."))
-
-
-def _failed(session: Session, user: User, now: datetime) -> LoginAttempt:
-    count = user_repo.add_failed_login(session, user.id)
-    session.refresh(user)
-    demo = get_settings().demo_mode
-    # 공개 데모는 비밀번호를 무효로 하지 않고 5번마다 1분 잠금만 한다 (데모 계정을 계속 쓸 수 있게)
-    if count >= RESET_AFTER and not demo:
-        # 아무도 모르는 값으로 바꾼다: 비밀번호 지문이 바뀌어 이전 세션·재설정 링크도 모두 무효가 된다
-        user.password_hash = unusable_password()
-        user.locked_until = None
-        audit.record(session, user, "auth.lockout_reset", "user", str(user.id), failed=count)
-        session.commit()
-        return LoginAttempt(error=lockout_message(), status_code=423, send_reset_to=user.id)
-    if count == LOCK_AFTER or (demo and count % LOCK_AFTER == 0):
-        user.locked_until = now + LOCK_FOR
-        audit.record(session, user, "auth.lockout", "user", str(user.id), failed=count)
-        session.commit()
-        if demo:
-            return LoginAttempt(
-                error=tr("비밀번호를 {n}번 틀려 1분 동안 로그인할 수 없어요.", n=LOCK_AFTER), status_code=429
-            )
-        return LoginAttempt(
-            error=tr(
-                "비밀번호를 {n}번 틀려 1분 동안 로그인할 수 없어요. "
-                "그 뒤로도 {more}번 더 틀리면 비밀번호가 초기화돼요.",
-                n=LOCK_AFTER,
-                more=RESET_AFTER - LOCK_AFTER,
-            ),
-            status_code=429,
-        )
-    session.commit()
-    if count < LOCK_AFTER or demo:
-        left = LOCK_AFTER - count % LOCK_AFTER
-        hint = " " + tr("{n}번 더 틀리면 1분 동안 로그인할 수 없어요.", n=left) if left <= 2 else ""
-    else:
-        hint = " " + tr("{n}번 더 틀리면 비밀번호가 초기화돼요.", n=RESET_AFTER - count)
-    return LoginAttempt(error=tr(WRONG_PASSWORD) + hint, status_code=401)
 
 
 # 헷갈리는 글자(0·O·1·l·I)를 뺀 임시 비밀번호 글자
@@ -160,10 +152,8 @@ def _check_new(new: str, confirm: str) -> None:
 def change_password(session: Session, user: User, current: str, new: str, confirm: str) -> None:
     """현재 비밀번호를 확인하고 바꾼다. 임시 비밀번호로 만든 계정은 여기서 변경 표시가 풀린다."""
     ensure_not_demo()
-    try:
-        _hasher.verify(user.password_hash, current)
-    except (VerificationError, InvalidHashError):
-        raise CreditBridgeError(tr("현재 비밀번호가 맞지 않아요.")) from None
+    if not _matches(user.password_hash, current):
+        raise CreditBridgeError(tr("현재 비밀번호가 맞지 않아요."))
     _check_new(new, confirm)
     if new == current:
         raise CreditBridgeError(tr("지금과 다른 비밀번호로 정해 주세요."))
@@ -175,7 +165,7 @@ def change_password(session: Session, user: User, current: str, new: str, confir
 
 # ---------- 비밀번호 재설정·설정 링크 ----------
 
-RESET_MAX_AGE = 30 * 60  # 초: 본인 요청·로그인 실패 초기화 링크
+RESET_MAX_AGE = 30 * 60  # 초: 본인이 요청한 링크
 SETUP_MAX_AGE = 72 * 60 * 60  # 초: 새 계정·관리자 초기화 링크 (바로 메일을 못 볼 수 있어 길게)
 RESET_COOLDOWN = timedelta(minutes=5)  # 같은 계정에 재설정 메일을 연달아 보내지 않는다
 
@@ -186,12 +176,6 @@ _MAILS = {
         N_("[CreditBridge] 비밀번호 재설정"),
         N_("CreditBridge AI 비밀번호 재설정 요청을 받았어요."),
         N_("요청하지 않았다면 이 메일을 무시하세요. 비밀번호는 바뀌지 않아요."),
-    ),
-    "lockout": (
-        "reset",
-        N_("[CreditBridge] 비밀번호 재설정"),
-        N_("로그인 실패가 {n}번 이어져 보안을 위해 CreditBridge AI 비밀번호를 초기화했어요."),
-        N_("본인이 시도한 것이 아니라면 누군가 비밀번호를 추측하려 한 것일 수 있어요. 기관 관리자에게도 알려 주세요."),
     ),
     "admin": (
         "setup",
@@ -252,7 +236,7 @@ def request_reset(session: Session, email: str) -> int | None:
 
 def send_reset_email(session: Session, user_id: int, settings: Settings | None = None, kind: str = "reset") -> bool:
     """작업 큐에서 부른다. 토큰은 여기서 만들어 메일로만 보낸다(DB·작업 큐·로그에 남기지 않는다).
-    kind: reset(본인 요청) / lockout(로그인 실패 10회) / admin(관리자 초기화) / welcome(새 계정)."""
+    kind: reset(본인 요청) / admin(관리자 초기화) / welcome(새 계정)."""
     settings = settings or get_settings()
     user = user_repo.get_by_id(session, user_id)
     if user is None or not user.is_active:
@@ -263,7 +247,7 @@ def send_reset_email(session: Session, user_id: int, settings: Settings | None =
     with use_locale(user.locale):  # 받는 사람의 언어로
         within = tr("72시간") if purpose == "setup" else tr("{n}분", n=RESET_MAX_AGE // 60)
         body = (
-            f"{tr(intro, n=RESET_AFTER)}\n"
+            f"{tr(intro)}\n"
             f"{tr('아래 링크에서 {within} 안에 비밀번호를 정해 주세요. 링크는 한 번만 쓸 수 있어요.', within=within)}\n"
             f"{tr(outro)}\n\n{link}\n"
         )
@@ -286,6 +270,7 @@ def reset_password(session: Session, token: str, new: str, confirm: str) -> User
     user.failed_logins, user.locked_until = 0, None
     audit.record(session, user, "auth.password_reset", "user", str(user.id))
     session.commit()
+    LOGIN_STREAKS.clear_email(user.email)  # 잊어서 여러 번 틀린 곳에서도 새 비밀번호로 바로 들어오게
     return user
 
 
@@ -308,6 +293,7 @@ def admin_reset_password(session: Session, admin: User, email: str, by_email: bo
     user.failed_logins, user.locked_until = 0, None
     audit.record(session, admin, "account.password_reset_by_admin", "user", str(user.id), by_email=by_email)
     session.commit()
+    LOGIN_STREAKS.clear_email(user.email)
     return user, password
 
 

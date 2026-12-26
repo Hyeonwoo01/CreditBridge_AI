@@ -94,9 +94,10 @@ def client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[TestClient]:
     from backend.main import app
-    from backend.security.throttle import LOGIN_FAILURES
+    from backend.security.throttle import LOGIN_FAILURES, LOGIN_STREAKS
 
-    LOGIN_FAILURES.clear()  # 테스트마다 IP 실패 횟수를 비운다 (모두 같은 testclient 주소)
+    LOGIN_FAILURES.clear()  # 테스트마다 로그인 실패 횟수를 비운다 (모두 같은 곳에서 접속한 것으로 센다)
+    LOGIN_STREAKS.clear_all()
     from backend.web.routes import admin as admin_routes
     from backend.web.routes import review as review_routes
     from backend.web.routes import shared as shared_routes

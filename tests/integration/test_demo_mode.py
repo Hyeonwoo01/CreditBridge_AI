@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.config import get_settings
-from backend.models import AuditLog, User
+from backend.models import User
 from tests.conftest import csrf_of, login
 
 
@@ -45,16 +45,11 @@ def test_demo_blocks_password_and_account_changes(client: TestClient, seeded: Se
     assert jiwon.is_active
 
 
-def test_demo_failed_logins_only_lock_without_resetting_password(
-    client: TestClient, seeded: Session, demo: None
-) -> None:
-    user = seeded.scalars(select(User).where(User.email == "dkim@msu.example")).one()
-    before = user.password_hash
-    client.cookies.clear()
+def test_demo_failed_logins_do_not_block_other_visitors(client: TestClient, seeded: Session, demo: None) -> None:
+    from backend.main import app
+
     token = csrf_of(client)
     for _ in range(10):
-        client.post("/login", data={"email": user.email, "password": "wrong-pass", "csrf_token": token})
-    seeded.refresh(user)
-    assert user.password_hash == before and user.locked_until is not None
-    actions = {a.action for a in seeded.scalars(select(AuditLog).where(AuditLog.target_id == str(user.id)))}
-    assert "auth.lockout_reset" not in actions and "auth.lockout" in actions
+        r = client.post("/login", data={"email": "dkim@msu.example", "password": "wrong-pass", "csrf_token": token})
+    assert r.status_code == 429  # 틀린 방문자만 잠긴다
+    login(TestClient(app, client=("203.0.113.9", 50000)), "dkim@msu.example")

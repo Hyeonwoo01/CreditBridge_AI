@@ -48,7 +48,7 @@ CreditBridge AI는 서버가 화면을 그려 보내는 앱이다 (FastAPI + Jin
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | A1 | GET | `/` | 공개 | – | 303→역할별 홈 또는 `/login` | – | FR-12 |
 | A2 | GET | `/login` | 공개 | – | HTML | P01 | FR-12 |
-| A3 | POST | `/login` | 공개 | `email`, `password`, `csrf_token` | 303→역할별 홈·`/account/password` / 401·403·423·429 HTML | P01 | FR-12 |
+| A3 | POST | `/login` | 공개 | `email`, `password`, `csrf_token` | 303→역할별 홈·`/account/password` / 401·403·429 HTML | P01 | FR-12 |
 | A4 | POST | `/logout` | 로그인 | `csrf_token` | 303→`/login` | P00 | – |
 | A5 | POST | `/lang` | 공개 | `lang`(ko·en), `next`(같은 사이트 경로), `csrf_token` | 303→`next` (쿠키·계정 언어 저장) | P00 | NF-11 |
 | A6 | GET | `/account/password` | 로그인 | – | HTML | P19 | – |
