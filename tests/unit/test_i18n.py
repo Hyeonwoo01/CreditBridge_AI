@@ -1,5 +1,7 @@
 """화면 언어: 번역 목록이 코드·템플릿과 맞는지, 언어 고르기, 저장된 한국어 글 번역."""
 
+import pytest
+
 from backend.i18n import from_accept_language, gettext, normalize, translate_stored, use_locale
 from scripts.i18n_check import problems
 
@@ -40,6 +42,15 @@ def test_stored_korean_text_is_translated_for_display() -> None:
             "The AI analysis"
         )
         assert translate_stored("학생이 직접 쓴 글") == "학생이 직접 쓴 글"
+
+
+@pytest.mark.parametrize("name", ["미적분", "한반도 통일", "경영학 소개", "진로 선택"])
+def test_course_names_inside_stored_text_stay_as_they_are(name: str) -> None:
+    """'미적분'을 '{n}분'으로 읽어 '미적 minutes'로 바꾸지 않는다."""
+    with use_locale("en"):
+        assert translate_stored(f"{name} 판정 결과가 확정됐어요: 직접 인정") == (
+            f"The decision for {name} is final: Direct credit"
+        )
 
 
 def test_ai_text_falls_back_to_korean_for_older_results() -> None:

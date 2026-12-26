@@ -115,8 +115,8 @@ def N_(message: str) -> str:
 
 
 @cache
-def _patterns(locale: str) -> list[tuple[re.Pattern[str], str]]:
-    """자리표시자가 있는 원문 → 저장된 글에서 값을 다시 뽑는 정규식."""
+def _patterns(locale: str) -> list[tuple[int, re.Pattern[str], str]]:
+    """자리표시자가 있는 원문 → (고정된 글자 수, 저장된 글에서 값을 다시 뽑는 정규식, 원문)."""
     out = []
     for key in catalog(locale):
         if "{" not in key:
@@ -131,9 +131,9 @@ def _patterns(locale: str) -> list[tuple[re.Pattern[str], str]]:
             else:
                 names.add(part)
                 regex += f"(?P<{part}>.*?)"
-        out.append((re.compile(regex + r"\Z", re.S), key))
+        out.append((len("".join(parts[::2])), re.compile(regex + r"\Z", re.S), key))
     # 글자가 많이 고정된 원문부터 (짧은 원문이 먼저 맞아 버리지 않게)
-    out.sort(key=lambda item: -len(re.sub(r"\{\w+\}", "", item[1])))
+    out.sort(key=lambda item: -item[0])
     return out
 
 
@@ -151,7 +151,9 @@ def translate_stored(text: str, depth: int = 0) -> str:
         done = [translate_stored(p, depth + 1) for p in pieces]
         if all(a != b for a, b in zip(done, pieces, strict=True)):
             return " · ".join(done)
-    for regex, key in _patterns(locale):
+    for fixed, regex, key in _patterns(locale):
+        if depth and fixed < 5:
+            break  # 글 속의 값(과목 이름 등)은 짧은 원문에 맞추지 않는다: '미적분'은 '{n}분'이 아니다
         m = regex.match(text)
         if m:
             params = {k: translate_stored(v, depth + 1) for k, v in m.groupdict().items()}
