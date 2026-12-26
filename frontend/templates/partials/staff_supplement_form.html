@@ -1,5 +1,5 @@
 {# 학생 대신 보완 자료 올리기: 심사관 (권한 매트릭스 "문서 업로드 — 소속 기관 전체") #}
-<details id="supplement" class="mt-4 scroll-mt-16 rounded-lg border border-hairline bg-white p-6">
+<details id="supplement" class="mt-4 scroll-mt-16 rounded-lg border border-hairline bg-white p-6" {% if v.failure is not none %}open{% endif %}>
   <summary class="cursor-pointer list-none font-semibold">{{ _("학생 대신 보완 자료 올리기") }}</summary>
   <form method="post" action="/review/evaluations/{{ v.evaluation.id }}/supplement" enctype="multipart/form-data" class="mt-3 grid gap-3">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

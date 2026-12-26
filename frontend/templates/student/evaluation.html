@@ -31,10 +31,12 @@
 </section>
 {% endif %}
 
-{% if v.previous %}
+{# 실패한 분석은 보여 줄 결과가 없어 넣지 않는다 #}
+{% set earlier = v.previous | selectattr("status", "equalto", "done") | list %}
+{% if earlier %}
 <section class="mt-10 grid gap-2">
   <h2 class="section-title">{{ _("이전 분석 기록") }}</h2>
-  {% for p in v.previous %}
+  {% for p in earlier %}
   <a class="flex items-center justify-between rounded-sm bg-parchment px-4 py-3 text-sm" href="/student/evaluations/{{ p.id }}"><span>{{ time(p.created_at) }}</span><span class="flex items-center gap-2">{{ ai_rec_badge(p.recommendation) }}{% if p.coverage is not none %}{{ _("커버리지 {coverage}", coverage=(p.coverage | pct)) }}{% endif %}</span></a>
   {% endfor %}
 </section>

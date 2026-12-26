@@ -1942,5 +1942,10 @@
  "승인하기": "Approve",
  "기각하기": "Dismiss",
  "수정하기": "Edit",
- "수정해서 판정": "Modify"
+ "수정해서 판정": "Modify",
+ "실패 이유 확인": "See why it failed",
+ "처리할 과목 {n}개 (교수 배정이 필요한 과목 {unassigned}개, 분석에 실패한 과목 {failed}개)": [
+  "{n} course needs attention ({unassigned} without an assigned professor, {failed} with a failed analysis)",
+  "{n} courses need attention ({unassigned} without an assigned professor, {failed} with a failed analysis)"
+ ]
 }

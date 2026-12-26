@@ -59,7 +59,8 @@
     <input id="q" name="q" value="{{ q }}" maxlength="100" placeholder="{{ _('편입생 이름, 출신 대학, 과목명·코드로 검색') }}" class="h-11 w-full bg-transparent text-sm focus:outline-none">
   </form>
   <nav class="flex flex-wrap items-center gap-1.5" aria-label="{{ _('필터') }}">
-    {% for key, label in tabs.items() %}
+    {# '분석 실패'는 드문 일이라 그런 과목이 있을 때만 보인다 #}
+    {% for key, label in tabs.items() if key != 'failed' or view.counts[key] or tab == key %}
     <a href="{{ qlink(t=key) }}" class="inline-flex min-h-9 items-center gap-1 rounded-full border px-3.5 text-sm {{ 'border-ink bg-ink text-white' if tab == key else 'border-hairline bg-white text-ink-80' }}" {% if tab == key %}aria-current="page"{% endif %}>{% if key == 'conflict' %}<span class="size-1.5 rounded-full bg-reject"></span>{% endif %}{{ label | t }} <span class="tabular-nums {{ 'text-white/70' if tab == key else 'text-muted' }}">({{ view.counts[key] }})</span></a>
     {% endfor %}
     {% if view.departments %}<span class="mx-1 h-5 w-px bg-hairline" aria-hidden="true"></span>{% endif %}
@@ -98,33 +99,37 @@
         {% set ev = row.evaluation %}
         {% set cov = ((ev.coverage or 0) * 100) | round | int %}
         {% set rowtone = 'bg-reject-subtle/50' if row.conflicts else ('bg-elective-subtle/50' if row.tab == 'insufficient' else '') %}
+        {# 분석에 실패한 과목: 심사할 결과가 없어 배정할 수 없다. 자료를 다시 올려 새 결과가 나올 때까지 여기 남는다 #}
+        {% set failed = row.tab == 'failed' %}
         <tr class="border-t border-divider align-middle {{ rowtone }}">
-          <td class="px-4 py-4"><input type="checkbox" name="evaluation_ids" value="{{ ev.id }}" aria-label="{{ _('{code} 선택', code=row.syllabus.course_code) }}" {% if row.assignment %}disabled{% endif %}></td>
+          <td class="px-4 py-4"><input type="checkbox" name="evaluation_ids" value="{{ ev.id }}" aria-label="{{ _('{code} 선택', code=row.syllabus.course_code) }}" {% if row.assignment or failed %}disabled{% endif %}></td>
           <td class="px-2 py-4"><span class="font-mono text-[13px] font-semibold">#{{ row.request.id }}-{{ ev.id }}</span><div class="text-xs whitespace-nowrap text-muted">{{ time(row.request.submitted_at, "date") }}</div></td>
           <td class="px-2 py-4"><span class="font-semibold">{{ row.student.name if row.student else '–' }}</span><div class="text-xs text-muted">{{ row.request.source_institution.name }}</div></td>
           <td class="px-2 py-4">{{ row.syllabus.course_code }} {{ row.syllabus.course_title }} <span class="text-xs text-muted tabular-nums">({{ row.syllabus.credits if row.syllabus.credits is not none else '–' }})</span></td>
-          <td class="px-2 py-4">{% if row.course %}<span class="font-mono text-[13px] font-semibold text-primary">{{ row.course.code }}</span><div class="text-xs text-ink-80">{{ row.course.title }}</div>{% else %}<span class="text-muted">{{ _("후보 없음") }}</span>{% endif %}</td>
+          <td class="px-2 py-4">{% if row.course %}<span class="font-mono text-[13px] font-semibold text-primary">{{ row.course.code }}</span><div class="text-xs text-ink-80">{{ row.course.title }}</div>{% else %}<span class="text-muted">{{ '–' if failed else _("후보 없음") }}</span>{% endif %}</td>
           <td class="px-2 py-4">
             {% if row.course and ev.recommendation != 'insufficient' %}
             <span class="flex items-center gap-2"><span class="ring" style="--p: {{ cov }}; {% if cov < 40 %}--c: var(--color-reject){% elif cov < 75 %}--c: var(--color-elective){% endif %}" aria-hidden="true"></span><strong class="tabular-nums">{{ cov }}%</strong></span>
             {% elif row.course %}<span class="flex items-center gap-2"><span class="ring" style="--p: {{ cov }}; --c: var(--color-elective)" aria-hidden="true"></span><span class="text-muted">{{ _("판단 보류") }}</span></span>
             {% else %}<span class="text-muted">–</span>{% endif %}
           </td>
-          <td class="px-2 py-4"><span class="{{ {'direct': 'badge-approve', 'elective': 'badge-elective', 'insufficient': 'badge-elective', 'none': 'badge-reject'}.get(ev.recommendation, 'badge') }}">{{ ev.recommendation | rec }} ({{ conf_word.get(ev.confidence, '–') }})</span></td>
+          <td class="px-2 py-4">{% if failed %}<span class="badge text-reject">{{ _("분석 실패") }}</span>{% else %}<span class="{{ {'direct': 'badge-approve', 'elective': 'badge-elective', 'insufficient': 'badge-elective', 'none': 'badge-reject'}.get(ev.recommendation, 'badge') }}">{{ ev.recommendation | rec }} ({{ conf_word.get(ev.confidence, '–') }})</span>{% endif %}</td>
           <td class="px-2 py-4">
             {% if row.reviewer %}
-            <span class="flex items-center gap-2"><span class="flex size-7 shrink-0 items-center justify-center rounded-full bg-hl-target text-xs font-semibold text-primary" aria-hidden="true">{{ row.reviewer.name[:1] }}</span><span><span class="text-[13px]">{{ row.department }} {{ row.reviewer.name }}</span><span class="block text-xs {{ 'text-reject' if row.delegated else 'text-muted' }}">{{ _('대리 재배정') if row.delegated else _('배정 완료') }}</span></span></span>
+            <span class="flex items-center gap-2"><span class="flex size-7 shrink-0 items-center justify-center rounded-full bg-hl-target text-xs font-semibold text-primary" aria-hidden="true">{{ row.reviewer.name[:1] }}</span><span><span class="text-[13px]">{{ row.reviewer.department_name or '' }} {{ row.reviewer.name }}</span><span class="block text-xs {{ 'text-reject' if row.delegated else 'text-muted' }}">{{ _('대리 재배정') if row.delegated else _('배정 완료') }}</span></span></span>
             {% else %}<span class="badge">{{ _("미배정") }}</span>{% endif %}
           </td>
           <td class="px-2 py-4">
             {% if row.conflicts %}<span class="badge-reject">{{ _("경보 감지") }}</span>
-            {% elif row.open_materials %}<span class="badge-elective">{{ _("보완 대기") }}</span>
+            {% elif row.open_materials or failed %}<span class="badge-elective">{{ _("보완 대기") }}</span>
             {% elif row.reviewer %}<span class="badge">{{ _("교수 검토 대기") }}</span>
             {% else %}<span class="badge">{{ _("배정 대기") }}</span>{% endif %}
           </td>
           <td class="px-4 py-4 text-right">
             {% if row.conflicts %}
             <a href="/review/evaluations/{{ ev.id }}#history" class="btn-sm btn inline-flex bg-reject text-white">{{ _("충돌 내역 확인") }}</a>
+            {% elif failed %}
+            <a href="/review/evaluations/{{ ev.id }}" class="btn-secondary btn-sm border-hairline text-ink">{{ _("실패 이유 확인") }}</a>
             {% elif row.tab == 'insufficient' and not row.open_materials %}
             <a href="/review/evaluations/{{ ev.id }}#materials" class="btn-secondary btn-sm border-hairline text-ink">{{ _("보완 요청 발송") }}</a>
             {% else %}

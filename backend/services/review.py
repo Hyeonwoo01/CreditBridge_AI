@@ -21,12 +21,13 @@ from backend.services import audit, case_state, notifications
 from backend.services import policy as policy_service
 from backend.services.decisions import HistoryItem, ai_result, close_request_if_done, conflicts, history
 
-# 심사 큐 필터. all 외에는 겹치지 않는 신뢰도 구분이고, conflict는 과거 판정과 어긋나는 건만 따로 모아 본다
+# 심사 큐 필터. all 외에는 겹치지 않는 구분(신뢰도, 분석 실패)이고, conflict는 과거 판정과 어긋나는 건만 따로 모아 본다
 TABS = {
     "all": N_("전체"),
     "high": N_("고신뢰"),
     "low": N_("저신뢰"),
     "insufficient": N_("정보 부족"),
+    "failed": N_("분석 실패"),
     "conflict": N_("일관성 경보"),
 }
 PAGE_SIZE = 20
@@ -64,6 +65,8 @@ class QueueView:
 
 
 def tab_of(evaluation: CourseEvaluation) -> str:
+    if evaluation.status == EvaluationStatus.FAILED:
+        return "failed"
     if evaluation.recommendation == "insufficient":
         return "insufficient"
     return "high" if evaluation.confidence == "high" else "low"
@@ -82,14 +85,12 @@ def ensure_assigner(user: User) -> int:
     return user.institution_id
 
 
-def unassigned_count(session: Session, user: User) -> int:
-    """심사관·관리자 메뉴 배지: 판정 전인데 담당 교수가 아직 없는 과목 수."""
-    institution_id = ensure_assigner(user)
-    return sum(
-        1
-        for evaluation, _, _ in policy_service.review_queue(session, institution_id)
-        if evaluation_repo.active_assignment(session, evaluation.id) is None
-    )
+def todo_counts(session: Session, user: User) -> tuple[int, int]:
+    """심사관·관리자 메뉴 배지: (담당 교수가 아직 없는 과목 수, 끝내 분석하지 못해 심사할 결과가 없는 과목 수)."""
+    waiting = [evaluation for evaluation, _, _ in policy_service.undecided(session, ensure_assigner(user))]
+    ready = [e for e in waiting if e.status == EvaluationStatus.DONE]
+    unassigned = sum(1 for e in ready if evaluation_repo.active_assignment(session, e.id) is None)
+    return unassigned, len(waiting) - len(ready)
 
 
 def analyzing_count(session: Session, evaluator: User) -> int:
@@ -122,7 +123,7 @@ def queue(
     page: int = 1,
 ) -> QueueView:
     institution_id = ensure_evaluator(evaluator)
-    raw = policy_service.review_queue(session, institution_id)
+    raw = policy_service.undecided(session, institution_id)
     courses = catalog_repo.courses_by_ids(session, [e.candidate_course_id for e, _, _ in raw if e.candidate_course_id])
     open_by_syllabus: dict[int, int] = {}
     for m in material_repo.waiting(session, [s.id for _, s, _ in raw]):

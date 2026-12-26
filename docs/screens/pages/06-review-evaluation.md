@@ -5,7 +5,7 @@
 | URL | `GET /review/evaluations/{id}`, 담당 교수 배정 `POST /review/evaluations/{id}/assign`, 보완 요청 `POST /review/evaluations/{id}/materials`, 학생 대신 보완 자료 `POST /review/evaluations/{id}/supplement` |
 | 역할 | 심사관 (소속 기관, 제출된 요청만) |
 | 템플릿 | `review/evaluation.html` + 공용 `partials/evaluation.html`, `partials/history.html`, `partials/material_request_form.html`, `partials/staff_supplement_form.html` |
-| 화면 테스트 | `test_evaluator_can_request_materials_but_not_after_decision`, `test_internal_notes_for_staff_only`, `test_staff_screens_follow_a_reanalysis`, `test_staff_learn_when_the_reanalysis_failed`, `test_staff_upload_that_could_not_be_read` |
+| 화면 테스트 | `test_evaluator_can_request_materials_but_not_after_decision`, `test_internal_notes_for_staff_only`, `test_staff_screens_follow_a_reanalysis`, `test_staff_learn_when_the_reanalysis_failed`, `test_staff_upload_that_could_not_be_read`, `test_case_page_tells_why_the_last_try_failed`, `test_it_leaves_while_analyzed_again_and_returns_with_a_result` |
 | 최대 폭 | 확장형 `max-w-[1440px]` (좌우 원문 대조 칸을 넓게) |
 | 기능 | 근거 확인(P04와 같은 분석 결과, FR-25 원본 PDF 쪽 링크, 다시 분석했으면 이전 분석과 비교), FR-11 과거 판정 이력, 심사 건 내부 메모, FR-22 보완 자료 요청, 학생 대신 보완 자료 올리기(권한 매트릭스 "문서 업로드 — 심사관 소속 기관 전체"), 처리 기록 |
 
@@ -48,9 +48,9 @@
 | 화면을 연 뒤 다른 사람이 바꿈 | 배정·보완 요청·증거 상태 폼이 숨은 `case_token`을 함께 보내고, 다르면 저장하지 않고 빨강 플래시 "화면을 연 뒤 다른 사람이 이 심사 건을 바꿨어요…" |
 | 지금 상태에서 할 수 없음 | 빨강 플래시 상태별 문장 (예: 판정 완료 뒤 배정·보완 요청 → "이미 판정된 건이에요…") |
 | 판정 완료 | 보완 요청·학생 대신 올리기 카드 숨김 (내부 메모는 판정 뒤에도 남길 수 있음) |
-| 보완 자료로 다시 분석 중 | 상태 칩 "AI 분석 중". 글자를 읽는 동안은 이전 결과 위에 "보완 자료를 받아 다시 분석하고 있어요. 아래는 이전 결과이고, 끝나면 이 화면이 새 결과로 바뀌어요.", 새 결과를 만드는 동안은 "AI가 강의계획서를 대상 과목과 비교하고 있어요. …" 4초마다 확인하고, 끝나면 화면 전체를 스스로 새로고침. 서버가 받지 않는 처리(증거 상태·배정·보완 요청·대신 올리기)는 숨기고 내부 메모만 남길 수 있다. 적던 메모가 있으면 새로고침을 미룬다(문구는 P05와 같음) |
+| 보완 자료로 다시 분석 중 | 상태 칩 "AI 분석 중". 글자를 읽는 동안은 이전 결과 위에 "보완 자료를 받아 다시 분석하고 있어요. 아래는 이전 결과이고, 끝나면 이 화면이 새 결과로 바뀌어요.", 새 결과를 만드는 동안과 실패한 분석을 다시 시도하는 동안은 "AI가 강의계획서를 대상 과목과 비교하고 있어요. …" 4초마다 확인하고, 끝나면 화면 전체를 스스로 새로고침. 서버가 받지 않는 처리(증거 상태·배정·보완 요청·대신 올리기)는 숨기고 내부 메모만 남길 수 있다. 적던 메모가 있으면 새로고침을 미룬다(문구는 P05와 같음) |
 | 보완 자료를 읽지 못함 (자료의 글자를 읽지 못함·AI 오류) | 이전 결과 위에 빨강 글자 "보완 자료로 다시 분석하지 못했어요. 아래는 이전 결과예요. 보완 요청을 다시 보내지 않아도 학생이 바로 다시 올릴 수 있어요." 처리 폼은 다시 나온다. 보완 요청은 자료를 읽었을 때만 처리됨으로 바뀌므로 "학생 제출 대기"로 남는다 |
-| 자료는 읽었지만 AI 비교가 실패함 | 상태 칩 "AI 분석 실패", 빨강 글자 "AI 분석에 실패했어요. … 학생이 바로 다시 올릴 수 있고, 새 결과가 나오면 담당 교수 배정은 그대로 이어져요." 서버가 받지 않는 처리(증거 상태·배정·보완 요청)는 숨기고 내부 메모와 학생 대신 올리기만 |
+| 자료는 읽었지만 AI 비교가 실패함 | 상태 칩 "AI 분석 실패", 빨강 글자 "AI 분석에 실패했어요. … 학생이 바로 다시 올릴 수 있고, 새 결과가 나오면 담당 교수 배정은 그대로 이어져요." 이유는 마지막 시도의 것(그 뒤 올린 자료를 읽지 못했으면 그 이유). 서버가 받지 않는 처리(증거 상태·배정·보완 요청)는 숨기고 내부 메모와 학생 대신 올리기만 두며, 대신 올리기 칸은 펼쳐 둔다. 심사 큐에는 "분석 실패"로 남는다(P05) |
 | 이전 분석 주소로 들어옴 (옛 알림·열어 둔 화면) | 판정하지 않은 이전 분석이면 최신 결과 화면으로 303 |
 | 대신 올림 | 플래시 "보완 자료를 올렸어요. 다시 분석한 결과는 심사 큐와 학생 화면에 반영돼요. 이전 결과는 기록으로 남아요." → P05, 학생에게 알림 "학사처가 {과목} 보완 자료를 대신 올렸어요…", 감사 로그 `syllabus.supplement`(`by_staff`). 끝내 다시 분석하지 못하면 올린 심사관에게 알림(P14) |
 | 메모 남김 | 플래시 "메모를 남겼어요. 학생에게는 보이지 않아요." → `#notes` |

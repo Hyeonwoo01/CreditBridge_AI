@@ -78,7 +78,7 @@ CreditBridge AI는 서버가 화면을 그려 보내는 앱이다 (FastAPI + Jin
 | S7 | POST | `/student/requests/{id}/submit` | 학생(본인) | `csrf_token` | 303→S3. 정보가 충분한 과목(분석 완료·정보 부족 아님·대응 과목 있음·열린 보완 요청 없음)은 이때 학과 교수에게 자동 배정. 분석 중이거나 심사할 결과가 하나도 없으면 거절 | P03 | FR-18·21 |
 | S8 | POST | `/student/requests/{id}/delete-documents` | 학생(본인) | `csrf_token` | 303→S3 | P03 | FR-13 |
 | S9 | GET | `/student/syllabi/{id}` | 학생(본인) | – | 303→그 강의계획서의 최신 분석(S10). 글자를 읽지 못해 결과가 없으면 이유와 함께 303→S3`#upload` | P03 | – |
-| S10 | GET | `/student/evaluations/{id}` | 학생(본인) | – | HTML (새 결과 알림 읽음 처리). AI가 비교하는 동안 화면이 4초마다 부르면(`HX-Request`) 204, 끝났으면 204 + `HX-Refresh: true` | P04 | FR-05~08·22·25 |
+| S10 | GET | `/student/evaluations/{id}` | 학생(본인) | – | HTML (새 결과 알림 읽음 처리) / 303→S10(실패한 이전 분석이면 최신 결과로). AI가 비교하는 동안 화면이 4초마다 부르면(`HX-Request`) 204, 끝났으면 204 + `HX-Refresh: true` | P04 | FR-05~08·22·25 |
 | S11 | POST | `/student/syllabi/{id}/supplement` | 학생(본인) | `file`, `csrf_token` | 303→S3 (재분석은 작업 큐). 심사를 요청한 뒤에는 보완 요청이 열려 있거나, 먼저 올린 자료로 다시 분석하지 못했거나, 진위 확인을 기다릴 때만 받음(`student.supplement_block`). 보완 요청은 자료를 읽었을 때 처리됨 | P04 | FR-22 |
 | S12 | GET | `/student/evaluations/{id}/appeal` | 학생(본인) | – | HTML | P22 | FR-23 |
 | S13 | POST | `/student/evaluations/{id}/appeal` | 학생(본인) | `reason`(20~3000자), `files[]`(최대 3), `csrf_token` | 303→S14 / 422 | P22 | FR-23 |
@@ -91,7 +91,7 @@ CreditBridge AI는 서버가 화면을 그려 보내는 앱이다 (FastAPI + Jin
 
 | # | 메서드 | 경로 | 역할 | 입력 | 응답 | 화면 | FR |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| R1 | GET | `/review` | 심사관 | `tab`(all·high·low·insufficient·conflict), `department`, `sort`(submitted·coverage·department), `q`(≤100), `page` | HTML. 다시 분석하는 과목이 있는 동안 화면이 4초마다 부르면(`HX-Request`) 204, 끝났으면 204 + `HX-Refresh: true` | P05 | FR-11·17 |
+| R1 | GET | `/review` | 심사관 | `tab`(all·high·low·insufficient·failed·conflict), `department`, `sort`(submitted·coverage·department), `q`(≤100), `page` | HTML. 다시 분석하는 과목이 있는 동안 화면이 4초마다 부르면(`HX-Request`) 204, 끝났으면 204 + `HX-Refresh: true` | P05 | FR-11·17 |
 | R2 | POST | `/review/assign` | 심사관 | `evaluation_ids[]`, `tab`, `csrf_token` | 303→R1 (이미 교수가 있는 건은 건너뜀) | P05 | FR-18 |
 | R3 | GET | `/review/export.csv` | 심사관 | – | 파일(CSV) | P05·P10 | FR-24 |
 | R4 | GET | `/review/evaluations/{id}` | 심사관(소속 기관) | – | HTML / 303→R4(판정하지 않은 이전 분석이면 최신 결과로). 다시 분석하는 동안 화면이 4초마다 부르면(`HX-Request`) 204, 끝났으면 204 + `HX-Refresh: true` | P06 | FR-05~11·22·25 |

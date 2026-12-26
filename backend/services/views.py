@@ -143,6 +143,16 @@ class EvaluationView:
         return not self.analyzing and self.evaluation.status != EvaluationStatus.FAILED
 
     @property
+    def failure(self) -> str | None:
+        """이 분석이 실패한 이유 (화면에서 | t). 실패하지 않았거나 다시 분석하는 중이면 None.
+        최신 분석이면 마지막 시도의 이유: 그 뒤 올린 자료를 읽지 못했으면 그렇게 알려야 같은 파일을 또 올리지 않는다."""
+        if self.evaluation.status != EvaluationStatus.FAILED:
+            return None
+        if not self.evaluation.is_latest:
+            return self.evaluation.error_message or ""
+        return case_state.failure_reason(self.syllabus, self.evaluation)
+
+    @property
     def reanalysis_failed(self) -> bool:
         """보완 자료를 읽지 못해 이전 결과가 그대로 남은 과목. 알리지 않으면 이전 결과를 새 결과로 오해한다."""
         done = self.evaluation.is_latest and self.evaluation.status == EvaluationStatus.DONE
@@ -319,10 +329,13 @@ def evaluation_view(session: Session, user: User, evaluation_id: int, *, with_au
 
 
 def newer_evaluation_id(session: Session, user: User, evaluation_id: int) -> int | None:
-    """보완 자료로 다시 분석해 더 새로운 결과가 있으면 그 번호, 없으면 None. 교직원이 옛 알림이나 열어 둔 화면으로
-    이전 분석을 열면 최신 결과로 보내는 데 쓴다. 판정한 분석은 기록이므로 그대로 보여 준다."""
+    """보완 자료로 다시 분석해 더 새로운 결과가 있으면 그 번호, 없으면 None. 옛 알림이나 열어 둔 화면으로 이전 분석을
+    열면 최신 결과로 보내는 데 쓴다. 판정한 분석은 기록이므로 그대로 보여 준다. 학생은 끝난 이전 분석도 '이전 분석
+    기록'에서 열어 보므로, 보여 줄 결과가 없는 실패한 분석일 때만 보낸다."""
     evaluation = evaluation_repo.get(session, evaluation_id)
     if evaluation is None or evaluation.is_latest or decision_repo.for_evaluation(session, evaluation.id) is not None:
+        return None
+    if user.role == Role.STUDENT and evaluation.status != EvaluationStatus.FAILED:
         return None
     latest = evaluation_repo.latest_for_syllabus(session, evaluation.syllabus_id)
     if latest is None or latest.id == evaluation.id or not can_view_evaluation(session, user, latest):
@@ -748,11 +761,22 @@ def nav_badges(session: Session, user: User) -> dict[str, list[Badge]]:
             ],
         }
     if user.role == Role.EVALUATOR:
-        unassigned = review_service.unassigned_count(session, user)
+        unassigned, failed = review_service.todo_counts(session, user)
         appeals = appeal_service.submitted_count(session, user)
         privacy = privacy_service.pending_count(session, user)
         return {
-            "/review": [(unassigned, "todo", tr("교수 배정이 필요한 과목 {unassigned}개", unassigned=unassigned))],
+            "/review": [
+                (
+                    unassigned + failed,
+                    "todo",
+                    tr(
+                        "처리할 과목 {n}개 (교수 배정이 필요한 과목 {unassigned}개, 분석에 실패한 과목 {failed}개)",
+                        n=unassigned + failed,
+                        unassigned=unassigned,
+                        failed=failed,
+                    ),
+                )
+            ],
             "/review/appeals": [(appeals, "todo", tr("처리할 이의 신청 {appeals}건", appeals=appeals))],
             "/review/privacy": [(privacy, "todo", tr("처리할 삭제 요청 {privacy}건", privacy=privacy))],
         }
@@ -763,7 +787,7 @@ def nav_badges(session: Session, user: User) -> dict[str, list[Badge]]:
         overview = institution_service.overview(session, user)
         setup = overview.missing_reference + len(overview.departments_without_professor)
         privacy = privacy_service.pending_count(session, user)
-        unassigned = review_service.unassigned_count(session, user)
+        unassigned, _ = review_service.todo_counts(session, user)
         accounts = account_service.attention_count(session, user)
         return {
             "/admin/data": [

@@ -37,7 +37,8 @@
 {% endif %}
 {# 다시 분석하는 동안: 이 화면이 끝났는지 묻는다. 교직원 화면은 글자를 읽는 동안에도 이전 결과 위에 알린다. 오류로 다시 그린 판정 화면(form)은
    새로고침하면 적은 내용이 사라지므로 묻지 않는다 #}
-{% set comparing = ev.status in ('queued', 'running') %}
+{# 실패한 분석을 다시 하는 동안(자료를 읽는 중)은 보여 줄 이전 결과가 없으므로 비교하는 중과 같게 알린다 #}
+{% set comparing = ev.status in ('queued', 'running') or (v.analyzing and ev.status == 'failed' and ev.is_latest) %}
 {% if v.analyzing and not form and (comparing or user.role != 'student') %}
 {{ waiting(
      {'student': '/student', 'professor': '/professor'}.get(user.role, '/review') ~ '/evaluations/' ~ ev.id,
@@ -48,7 +49,7 @@
 {% endif %}
 {% if comparing %}
 {% elif ev.status == 'failed' %}
-<div class="mt-6 rounded-md bg-pearl p-4 text-sm text-reject">{{ ev.error_message | t }}{% if user.role != 'student' and ev.is_latest %} {{ _("학생이 바로 다시 올릴 수 있고, 새 결과가 나오면 담당 교수 배정은 그대로 이어져요.") }}{% endif %}</div>
+<div class="mt-6 rounded-md bg-pearl p-4 text-sm text-reject">{{ v.failure | t }}{% if user.role != 'student' and ev.is_latest %} {{ _("학생이 바로 다시 올릴 수 있고, 새 결과가 나오면 담당 교수 배정은 그대로 이어져요.") }}{% endif %}</div>
 {% else %}
 
 {# ---- 추천 요약 ---- #}

@@ -274,6 +274,9 @@ def syllabus_result(
 def evaluation_page(
     request: Request, evaluation_id: int, user: User = Student, session: Session = Depends(get_db)
 ) -> Response:
+    newer = views.newer_evaluation_id(session, user, evaluation_id)
+    if newer is not None:
+        return RedirectResponse(f"/student/evaluations/{newer}", status_code=303)
     view = views.evaluation_view(session, user, evaluation_id)
     if polling.is_poll(request):  # AI가 비교하는 동안 이 화면이 묻는다
         return polling.answer(view.analyzing)

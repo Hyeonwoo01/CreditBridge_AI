@@ -17,11 +17,12 @@ from sqlalchemy.orm import Session
 from backend.db.base import utcnow
 from backend.i18n import N_
 from backend.models import CourseEvaluation, PolicyRule, Syllabus, TransferRequest, User
-from backend.models.enums import PolicyRuleType, PolicyStatus
+from backend.models.enums import EvaluationStatus, PolicyRuleType, PolicyStatus
 from backend.repositories import evaluations as evaluation_repo
 from backend.repositories import policies as policy_repo
 from backend.repositories import requests as request_repo
 from backend.repositories import users as user_repo
+from backend.services import case_state
 
 RESOLVED = "resolved"
 UNRESOLVED = "unresolved"
@@ -182,10 +183,20 @@ def grade_failed_syllabus_ids(session: Session, syllabus_ids: list[int]) -> set[
     return failed
 
 
+def undecided(session: Session, target_institution_id: int) -> list[tuple[CourseEvaluation, Syllabus, TransferRequest]]:
+    """판정을 기다리는 과목, 접수 순: 분석이 끝난 것과, 끝내 분석하지 못해 심사할 결과가 없는 것. 성적 기준 미달 과목은
+    뺀다. 실패한 뒤 다시 분석하는 중이면 새 결과가 나오거나 또 실패할 때까지 빠진다."""
+    rows = evaluation_repo.unfiltered_review_queue(session, target_institution_id)
+    low_grade = grade_failed_syllabus_ids(session, [s.id for _, s, _ in rows])
+    return [
+        (e, s, r)
+        for e, s, r in rows
+        if s.id not in low_grade and (e.status == EvaluationStatus.DONE or case_state.without_result(s, e))
+    ]
+
+
 def review_queue(
     session: Session, target_institution_id: int
 ) -> list[tuple[CourseEvaluation, Syllabus, TransferRequest]]:
-    """심사 큐: 판정 전 최신 분석 결과 중 성적 기준 미달 과목을 뺀 것."""
-    rows = evaluation_repo.unfiltered_review_queue(session, target_institution_id)
-    failed = grade_failed_syllabus_ids(session, [s.id for _, s, _ in rows])
-    return [(e, s, r) for e, s, r in rows if s.id not in failed]
+    """그중 분석이 끝나 지금 배정하고 심사할 수 있는 것."""
+    return [(e, s, r) for e, s, r in undecided(session, target_institution_id) if e.status == EvaluationStatus.DONE]

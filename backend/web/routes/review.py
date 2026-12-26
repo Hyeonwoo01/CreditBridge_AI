@@ -39,7 +39,7 @@ Evaluator = Depends(require(Role.EVALUATOR))
 @router.get("")
 def queue(
     request: Request,
-    tab: str = Query("all", pattern="^(all|high|low|insufficient|conflict)$"),
+    tab: str = Query("all", pattern="^(all|high|low|insufficient|failed|conflict)$"),
     department: str = Query(""),
     sort: str = Query("submitted", pattern="^(submitted|coverage|department)$"),
     q: str = Query("", max_length=100),

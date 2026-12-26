@@ -132,8 +132,8 @@ def spans_of(session: Session, evaluation_id: int) -> list[EvidenceSpan]:
 def unfiltered_review_queue(
     session: Session, target_institution_id: int
 ) -> list[tuple[CourseEvaluation, Syllabus, TransferRequest]]:
-    """제출된 요청의 최신 분석 결과 중 아직 판정되지 않은 것 (성적 기준 미달 과목은 학생마다 다른 학칙 정책이라
-    여기서 빼지 않는다 — 화면·배정은 services/policy.review_queue를 쓴다)."""
+    """제출된 요청의 최신 분석 중 끝났거나 실패했고 아직 판정되지 않은 것, 접수 순 (성적 기준 미달 과목은 학생마다 다른
+    학칙 정책이라 여기서 빼지 않는다 — 화면·배정은 services/policy.undecided·review_queue를 쓴다)."""
     decided = select(Decision.course_evaluation_id)
     stmt = (
         select(CourseEvaluation, Syllabus, TransferRequest)
@@ -143,7 +143,7 @@ def unfiltered_review_queue(
             TransferRequest.target_institution_id == target_institution_id,
             TransferRequest.status.in_(["submitted", "decided"]),
             CourseEvaluation.is_latest.is_(True),
-            CourseEvaluation.status == "done",
+            CourseEvaluation.status.in_((EvaluationStatus.DONE, EvaluationStatus.FAILED)),
             CourseEvaluation.id.not_in(decided),
         )
         .order_by(TransferRequest.submitted_at, CourseEvaluation.id)
