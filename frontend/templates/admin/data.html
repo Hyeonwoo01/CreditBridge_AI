@@ -238,7 +238,7 @@
         <span class="text-xs text-muted">· {{ policies.departments.get(r.department_id, _('모든 학과')) if r.department_id else _('모든 학과') }} · {{ _("{year}학년도 입학", year=(r.admission_year)) if r.admission_year else _('모든 입학연도') }} · {{ _("{start}부터", start=(r.effective_from)) }}{% if r.effective_to %} {{ _("{end}까지", end=(r.effective_to)) }}{% endif %}{% if r.source %} · {{ r.source }}{% endif %}</span></span>
       <span class="flex items-center gap-2">
         <span class="{{ {'approved': 'badge-approve', 'draft': 'badge-elective'}.get(r.status, 'badge') }}">{{ {'approved': _('승인'), 'draft': _('초안'), 'retired': _('끝남')}[r.status] }}</span>
-        {% if r.status == 'draft' %}<form method="post" action="/admin/data/policies/{{ r.id }}/approve"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn-text btn-sm text-xs">{{ _("승인") }}</button></form>{% endif %}
+        {% if r.status == 'draft' %}<form method="post" action="/admin/data/policies/{{ r.id }}/approve"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn-text btn-sm text-xs">{{ _("승인하기") }}</button></form>{% endif %}
         {% if r.status == 'draft' or (r.status == 'approved' and (not r.effective_to or r.effective_to > today)) %}<form method="post" action="/admin/data/policies/{{ r.id }}/retire" data-confirm="{{ _('이 정책을 끝낼까요? 맞는 규칙이 없으면 그 값은 미정이 돼요.') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn-text btn-sm text-xs">{{ _("끝내기") }}</button></form>{% endif %}
       </span>
     </div>

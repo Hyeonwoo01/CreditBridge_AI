@@ -32,7 +32,7 @@
 <div class="card mt-2 overflow-x-auto p-0">
   <table class="w-full min-w-[820px] text-sm">
     <thead class="bg-pearl text-left text-xs text-muted">
-      <tr><th class="px-5 py-3 font-normal">{{ _("이메일") }}</th><th class="px-3 py-3 font-normal">{{ _("이름") }}</th><th class="px-3 py-3 font-normal">{{ _("역할") }}</th><th class="px-3 py-3 font-normal">{{ _("학과") }}</th><th class="px-3 py-3 font-normal">{{ _("대리 심사자") }}</th><th class="px-3 py-3 font-normal">{{ _("상태") }}</th><th class="px-5 py-3 font-normal"><span class="sr-only">{{ _("수정") }}</span></th></tr>
+      <tr><th class="px-5 py-3 font-normal">{{ _("이메일") }}</th><th class="px-3 py-3 font-normal">{{ _("이름") }}</th><th class="px-3 py-3 font-normal">{{ _("역할") }}</th><th class="px-3 py-3 font-normal">{{ _("학과") }}</th><th class="px-3 py-3 font-normal">{{ _("대리 심사자") }}</th><th class="px-3 py-3 font-normal">{{ _("상태") }}</th><th class="px-5 py-3 font-normal"><span class="sr-only">{{ _("수정하기") }}</span></th></tr>
     </thead>
     <tbody>
     {% for r in view.rows %}{% set u = r.user %}{% set st = states[r.state] %}
@@ -43,7 +43,7 @@
         <td class="px-3 py-3">{{ u.department_name or '–' }}</td>
         <td class="px-3 py-3">{{ r.delegate.name if r.delegate else '–' }}</td>
         <td class="px-3 py-3"><span class="{{ st[1] }}">{{ st[0] }}</span></td>
-        <td class="px-5 py-3 text-right"><a href="/admin/accounts/{{ u.id }}" class="btn-secondary btn-sm">{{ _("수정") }}</a></td>
+        <td class="px-5 py-3 text-right"><a href="/admin/accounts/{{ u.id }}" class="btn-secondary btn-sm">{{ _("수정하기") }}</a></td>
       </tr>
     {% else %}
       <tr><td colspan="7" class="px-5 py-10 text-center text-muted">{{ _("조건에 맞는 계정이 없어요.") }}</td></tr>

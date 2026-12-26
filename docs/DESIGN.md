@@ -633,7 +633,7 @@ Apple이 제품을 돋보이게 하기 위해 여백을 좌대(Pedestal)로 삼�
 **`evidence-quote-block`** — F-04의 검증된 원문 인용구(Exact Quote)를 담는 전용 블록. 배경 `{colors.canvas-parchment}` (`#f5f5f7`), 좌측 `3px solid {colors.primary}` 포인트 보더, 모서리 `{rounded.sm}` (8px), 패딩 `17px 24px`. 원문과 100% 일치함이 프로그래밍적으로 검증된 인용구 옆에 `"원문 일치 검증됨 (Page 2, Week 5)"` 캡션을 함께 표기합니다.
 
 **`decision-option-chip` & `decision-option-chip-selected`** — Apple 스토어의 기기 옵션 선택 칩 문법을 계승한 **판정 및 필터 선택 칩**. 배경 `{colors.canvas}`, 텍스트 `{colors.ink}` (`{typography.caption}` 14px), 기본 테두리 `1px solid {colors.hairline}`, 모서리 `{rounded.pill}`, 패딩 `12px 16px`.
-- 활용처: (1) 교수의 최종 판정 선택(`AI 추천대로 승인` · `수정` · `반려(불인정)`). 사유 선택은 v1.1.0부터 칩이 아니라 `{component.reason-dialog}` 안의 행으로 받습니다.
+- 활용처: (1) 교수의 최종 판정 선택(`AI 추천대로 승인` · `수정해서 판정` · `반려(불인정)`). 사유 선택은 v1.1.0부터 칩이 아니라 `{component.reason-dialog}` 안의 행으로 받습니다.
 - 선택 상태(`{component.decision-option-chip-selected}`): 배경색을 바꾸지 않고 테두리를 `2px solid {colors.primary-focus}` (`#0071e3`)로 두껍게 변경하여 Apple 컨피규레이터와 동일한 깔끔한 선택 피드백을 제공합니다.
 
 **`filter-chip` & `filter-chip-selected`** (v1.1.0) — 목록을 거르는 탭형 칩(심사 큐 `전체 · 고신뢰 · 저신뢰 · 정보 부족 · 일관성 경보`, 학생 리포트 `전체 · 승인 완료 · 보완 필요 · 심사 중`). 높이 `36px`, `{rounded.pill}`, `1px` 헤어라인, 라벨 뒤에 muted 건수. 선택 상태는 **잉크 채움**(`{colors.ink}` 배경 + 흰 글자, 건수는 70% 흰색)으로, 판정 칩의 파란 테두리 선택과 구분합니다(필터는 "지금 보는 범위", 판정 칩은 "내가 내릴 결정"). `일관성 경보` 칩에는 6px reject 점을 붙입니다. 두 번째 축(학과 필터)은 세로 구분선 뒤에 13px 칩으로 두고, 선택 시 `{colors.primary-focus}` 테두리 + 링을 씁니다. 검색창(`{component.search-input}`)은 같은 줄 왼쪽에 둡니다.
@@ -655,7 +655,7 @@ Apple이 제품을 돋보이게 하기 위해 여백을 좌대(Pedestal)로 삼�
 **`search-input`** — 심사 대기열 검색, 본교 과목 편람 검색, 감사 로그 조회에 사용되는 캡슐형 검색창. 배경 `{colors.canvas}`, 텍스트 `{colors.ink}` (`{typography.body}` 17px), 테두리 `1px solid rgba(0, 0, 0, 0.08)` (포커스 시 `2px solid {colors.primary-focus}`), 모서리 `{rounded.pill}`, 패딩 `12px 20px`, 높이 `44px`.
 
 **`reason-dialog` — 사유 선택 및 소명 창 (v1.1.0, FR-09·FR-11):**
-- **언제 여는가:** 교수가 판정 확정을 누를 때 (a) `반려`, (b) AI 추천과 다른 `수정`(등급 또는 직접 인정 대상 과목이 다름), (c) 같은 대상 과목·유사 강의계획서의 과거 판정과 결과가 다를 때만 엽니다. AI 추천대로 승인하고 경보도 없으면 창 없이 바로 확정합니다.
+- **언제 여는가:** 교수가 판정 확정을 누를 때 (a) `반려`, (b) AI 추천과 다른 `수정해서 판정`(등급 또는 직접 인정 대상 과목이 다름), (c) 같은 대상 과목·유사 강의계획서의 과거 판정과 결과가 다를 때만 엽니다. AI 추천대로 승인하고 경보도 없으면 창 없이 바로 확정합니다.
 - **모양:** 네이티브 `<dialog>`(폭 `min(640px, 100% - 32px)`, 최대 높이 화면 - 32px, 내부 스크롤), `{rounded.lg}`, `1px` 헤어라인, 그림자 없이 50% 검정 backdrop. 머리: reject-subtle 원형 경고 아이콘 + 제목(`학점 불인정 사유 선택 및 소명` / `판정 변경 사유 선택 및 소명` / `과거 판정과 다른 결과 확인`, 21px/600) + `출신 과목 → 후보 과목 · AI 추천` 캡션 + 닫기 원형 버튼.
 - **본문:** (1) 경보가 있으면 elective 콜아웃(`일관성 경보`, 과거 판정 N건 문장, `과거 판정 이력 보기` 링크, `과거 판정을 확인했고 이 판정으로 확정합니다` 체크박스). (2) 사유 행 `{component.reason-option-row}`: 체크박스 + 사유 이름(17px/600) + 한 줄 설명(14px muted, `decisions.REASON_HINTS`). 선택된 행은 `{component.reason-option-row-selected}`(reject-subtle 배경 + reject 50% 테두리, CSS `:has(:checked)`). (3) 소명 메모 textarea(`maxlength=500`, 오른쪽 위 `n/500` 글자 수, `기타` 선택 시 필수).
 - **바닥:** pearl 배경 바에 `{component.button-secondary-pill}` "취소 / 판정 변경"(창을 닫고 판정을 다시 고름)과 `{component.button-primary}` "불인정 사유 저장 및 판정 확정"(수정이면 "사유 저장 및 판정 확정", 경보만 있으면 "확인하고 판정 확정"). 버튼 색은 반려여도 Action Blue를 유지합니다.

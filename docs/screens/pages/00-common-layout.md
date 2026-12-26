@@ -85,6 +85,7 @@
 | 바뀌지 않는 것 | 사람 이름·대학 이름·과목명, 학생·교직원이 쓴 글(이의 사유·메모·소명), 근거 구절(원문 그대로), 기관이 올린 동등 과목표 메모 |
 | 번역 위치 | `backend/locales/en.json`(한국어 원문이 열쇠). 빠진 번역은 `uv run python -m scripts.i18n_check`와 `tests/unit/test_i18n.py`가 잡음 |
 | 문구 길이 | 영어가 길어져도 줄바꿈으로 받도록 버튼·칩은 `flex-wrap`, 표 머리는 두 줄까지 허용 (심사 큐 머리 "AI recommendation / confidence" 등) |
+| 버튼과 상태 | 한국어로는 버튼과 상태가 같은 말(승인·기각·수정)이라 버튼은 "승인하기·기각하기·수정하기"로 따로 적는다. 영어 버튼은 할 일(Approve·Dismiss·Edit), 상태 배지는 지난 일(Approved·Dismissed·Modified)로 나온다 (`test_buttons_read_as_commands_not_states`) |
 
 ## 버튼 ↔ API
 

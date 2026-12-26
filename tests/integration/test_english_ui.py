@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from backend.models import User
 from tests.conftest import csrf_of, login
-from tests.integration.test_review_extras import approve
+from tests.integration.test_review_extras import approve, reject
 from tests.integration.test_workflow import professor_for
 
 HANGUL = re.compile(r"[가-힣]")
@@ -101,6 +101,32 @@ def test_professor_flow_notifications_and_pdf_in_english(client: TestClient, see
     assert "The decision for MATH 101 is final: Direct credit" in page
     seeded.expire_all()
     assert seeded.scalars(select(User).where(User.email == "jiwon@student.example")).one().locale == "en"
+
+
+def test_buttons_read_as_commands_not_states(client: TestClient, seeded: Session) -> None:
+    """버튼은 할 일(Approve), 상태 표시는 지난 일(Approved)이다. 한국어로는 둘 다 "승인"이라 예전에는 영어 버튼도
+    Approved·Dismissed·Modified로 나왔다."""
+    ev, _, token = professor_for(client, seeded, "calculus.txt")
+    path = f"/professor/evaluations/{ev.id}"
+    switch(client, "en", path)
+    choices = re.findall(r'name="action" value="(\w+)"[^>]*>([^<]+)</label>', client.get(path).text)
+    assert choices == [("approve", "Approve as recommended"), ("modify", "Modify"), ("reject", "Reject (no credit)")]
+    reject(client, ev, token)
+
+    token = login(client, "jiwon@student.example")
+    reason = "학점 차이를 고려해 다시 검토해 주시면 좋겠습니다. 실험 보고서가 있어요."
+    client.post(f"/student/evaluations/{ev.id}/appeal", data={"reason": reason, "csrf_token": token})
+    login(client, "rachel@msu.example")
+    switch(client, "en", "/review/appeals")
+    assert 'value="dismiss">Dismiss</button>' in client.get("/review/appeals").text
+
+    token = login(client, "admin@msu.example")
+    switch(client, "en", "/admin/data")
+    client.post("/admin/data/policies", data={"rule_type": "transfer_cap", "value": "30", "csrf_token": token})
+    page = client.get("/admin/data").text
+    assert ">Approve</button>" in page and ">Approved</span>" in page and ">Approved</button>" not in page
+    page = client.get("/admin/accounts").text
+    assert ">Edit</a>" in page and "Modified" not in page
 
 
 def test_notification_email_uses_recipient_language(seeded: Session, monkeypatch) -> None:  # type: ignore[no-untyped-def]

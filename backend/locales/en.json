@@ -1806,7 +1806,7 @@
  "기준 충족": "Meets bar",
  "기준 미달": "Below bar",
  "표본 부족": "Too few samples",
- "지금은 AI 추천 등급을 쓰지 않아요. '수정'에서 판정 결과를 직접 골라 주세요.": "AI recommendation grades are turned off right now. Choose the result yourself under 'Modify'.",
+ "지금은 AI 추천 등급을 쓰지 않아요. '수정해서 판정'에서 판정 결과를 직접 골라 주세요.": "AI recommendation grades are turned off right now. Choose the result yourself under 'Modify'.",
  "지금은 AI 추천 등급과 신뢰도를 보여 주지 않아요. 근거 구절과 커버리지만 참고하고, 결과는 학과 교수가 직접 정해요.": "AI recommendation grades and confidence are hidden right now. Use the evidence and coverage only; the department professor decides the result.",
  "AI 등급 숨김": "AI grade hidden",
  "AI 추천 품질이 기준에 못 미쳐요 ({version} · {model})": "AI recommendation quality is below the bar ({version} · {model})",
@@ -1938,5 +1938,9 @@
  "AI 분석에 실패했어요. 잠시 뒤 같은 파일을 다시 올리면 다시 분석해요.": "The AI analysis failed. Upload the same file again in a moment to re-analyze it.",
  "분석한 결과가 없어 심사를 요청할 수 없어요. 파일을 다시 올려 주세요.": "There's no analysis result yet, so you can't request a review. Please upload the file again.",
  "자료 없이 끝남": "Closed without it",
- "학생이 바로 다시 올릴 수 있고, 새 결과가 나오면 담당 교수 배정은 그대로 이어져요.": "The student can upload again right away, and the faculty assignment carries over once the new result is ready."
+ "학생이 바로 다시 올릴 수 있고, 새 결과가 나오면 담당 교수 배정은 그대로 이어져요.": "The student can upload again right away, and the faculty assignment carries over once the new result is ready.",
+ "승인하기": "Approve",
+ "기각하기": "Dismiss",
+ "수정하기": "Edit",
+ "수정해서 판정": "Modify"
 }

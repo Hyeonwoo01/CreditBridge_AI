@@ -297,7 +297,7 @@ CreditBridge AI는 서버가 화면을 그려 보내는 앱이다 (FastAPI + Jin
 
 | API | 버튼 | 판단 |
 | --- | --- | --- |
-| R7 `POST /review/appeals/{id}` | 받아들이고 재판정 배정 / 기각 | `action`으로 구분. 같은 이의 신청의 상태 변경이라 하나로 두어도 됨. 엄격한 1:1이 필요하면 `/accept`·`/dismiss`로 나눈다 |
+| R7 `POST /review/appeals/{id}` | 받아들이고 재판정 배정 / 기각하기 | `action`으로 구분. 같은 이의 신청의 상태 변경이라 하나로 두어도 됨. 엄격한 1:1이 필요하면 `/accept`·`/dismiss`로 나눈다 |
 | M7 `POST /admin/data/accounts/active` | 비활성화 / 다시 활성화 | 위와 같음 (`/deactivate`·`/reactivate`) |
 | M12 `POST /admin/sis` | 토큰 발급 / 폐기 | 위와 같음 (`/token`·`/token/revoke`) |
 | F4 `POST /professor/evaluations/{id}/decision` | 판정 확정(본문·하단 바) · 사유 창 확정 | 같은 폼의 제출 버튼 3개. 1:1 문제 아님 |
